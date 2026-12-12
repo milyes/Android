@@ -7,9 +7,8 @@ import androidx.room.PrimaryKey
 data class CommandMacro(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val category: String, // "RCLONE", "ADB", "TERMUX", "Z_GHOST"
+    val category: String,
     val commandText: String,
     val description: String,
-    val isFavorite: Boolean = false,
-    val requiresRoot: Boolean = false
+    val isFavorite: Boolean = false
 )

@@ -1,6 +1,5 @@
 package com.example.data.repository
 
-import android.content.Context
 import com.example.data.local.AppDatabase
 import com.example.data.model.AudioRecording
 import com.example.data.model.CommandMacro
@@ -38,7 +37,7 @@ class AudioRepository(private val db: AppDatabase) {
                     sourceStream = "Flux WAY (Z-CORE)",
                     timestamp = System.currentTimeMillis() - 3600000,
                     transcription = "Capture vocale d'une minute issue du flux WAY. Écoutable et prêt pour transfert cloud vers gdrive:/Z-CORE/Captures/.",
-                    aiSummary = "Enregistrement vocal de 60s capturé en local sur l'instance Z-CORE. Prêt à être transféré via rclone vers Google Drive.",
+                    aiSummary = "Enregistrement vocal de 60s capturé en local sur l'instance Z-CORE. Prêt à être transféré vers Google Drive.",
                     waveformData = "20,45,80,65,30,90,70,85,95,60,40,75,85,90,65,50,80,95,70,40"
                 ),
                 AudioRecording(
@@ -71,12 +70,6 @@ class AudioRepository(private val db: AppDatabase) {
                     description = "Copie chiffrée de l'enregistrement Z-CORE vers Google Drive."
                 ),
                 CommandMacro(
-                    name = "Sync Root Drive Folder",
-                    category = "RCLONE",
-                    commandText = "rclone copy ./storage/enregistrement_ghost_vocal.wav gdrive:/",
-                    description = "Envoie le fichier directement à la racine de Google Drive."
-                ),
-                CommandMacro(
                     name = "Setup Termux API Tools",
                     category = "TERMUX",
                     commandText = "pkg update && pkg install termux-api",
@@ -89,51 +82,9 @@ class AudioRepository(private val db: AppDatabase) {
                     description = "Empêche l'écran de se mettre en veille pendant les transferts."
                 ),
                 CommandMacro(
-                    name = "Release Wake Lock",
-                    category = "TERMUX",
-                    commandText = "termux-wake-unlock",
-                    description = "Permet à l'écran de se remettre en veille normalement."
-                ),
-                CommandMacro(
-                    name = "ADB Wake Screen",
-                    category = "ADB",
-                    commandText = "adb shell input keyevent 26",
-                    description = "Simule l'appui sur le bouton d'alimentation pour réveiller le téléphone."
-                ),
-                CommandMacro(
-                    name = "ADB Swipe Unlock",
-                    category = "ADB",
-                    commandText = "adb shell input swipe 500 1500 500 500 200",
-                    description = "Simule un glissement vers le haut pour afficher l'écran de déverrouillage."
-                ),
-                CommandMacro(
-                    name = "Z_GHOST Wakeup Target",
-                    category = "Z_GHOST",
-                    commandText = "mode Z_GHOST_TLE wakeup --target +14389855041",
-                    description = "Commande de réveil à distance vers le terminal cible via le protocole Z_GHOST."
-                ),
-                CommandMacro(
-                    name = "DK Secure Element Status",
-                    category = "DK",
-                    commandText = "dumpsys org.carconnectivity.android.digitalkey.secureelement",
-                    description = "Vérifie l'état de l'élément sécurisé et de la clé numérique Samsung/CarConnectivity (DK)."
-                ),
-                CommandMacro(
-                    name = "DK Ranging Service Test",
-                    category = "DK",
-                    commandText = "adb shell am start-activity -a org.carconnectivity.android.digitalkey.rangingintent",
-                    description = "Teste la télémétrie et le canal de localisation ultra-wideband Digital Key."
-                ),
-                CommandMacro(
-                    name = "DK Native Library Check",
-                    category = "DK",
-                    commandText = "ls -la /vendor/lib64/*dk.samsung.so",
-                    description = "Inspecte la présence des bibliothèques natives lib_vnd_client.dk.samsung.so."
-                ),
-                CommandMacro(
                     name = "LANCE_BIN.HTML Runner",
                     category = "SCRIPT",
-                    commandText = "termux-open ./storage/LANCE_BIN.HTML || am start -a android.intent.action.VIEW -d 'file:///data/user/0/com.aistudio.ghostsync.kmrqzx/files/storage/LANCE_BIN.HTML'",
+                    commandText = "termux-open ./storage/LANCE_BIN.HTML",
                     description = "Exécute et ouvre l'interface de lancement LANCE_BIN.HTML pour orchestrer les scripts et captures."
                 ),
                 CommandMacro(
@@ -190,9 +141,15 @@ class AudioRepository(private val db: AppDatabase) {
         db.commandMacroDao().toggleFavorite(id, !currentFav)
     }
 
-    suspend fun generateAiSummary(recording: AudioRecording, apiKey: String): String = withContext(Dispatchers.IO) {
+    suspend fun generateAiSummary(
+        recording: AudioRecording,
+        apiKey: String,
+        customPrompt: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        val trimmedPrompt = customPrompt?.trim().orEmpty()
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext "Analyse Locale Z-CORE: '${recording.title}' est une capture audio de ${recording.durationSeconds}s (${recording.fileSizeMb}MB). Format .wav prêt pour diffusion ou transfert cloud RClone."
+            val focusNote = if (trimmedPrompt.isNotEmpty()) "\nInstruction: $trimmedPrompt" else ""
+            return@withContext "Analyse Locale Z-CORE: '${recording.title}' est une capture audio de ${recording.durationSeconds}s (${recording.fileSizeMb}MB). Format prêt pour diffusion ou transfert cloud Google Drive.$focusNote"
         }
         try {
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey")
@@ -201,7 +158,8 @@ class AudioRepository(private val db: AppDatabase) {
             conn.setRequestProperty("Content-Type", "application/json")
             conn.doOutput = true
 
-            val promptText = "Tu es l'assistant IA Z-CORE. Rédige un résumé fluide, professionnel et concis en français pour l'enregistrement vocal nommé '${recording.title}' (${recording.fileName}), durée ${recording.durationSeconds} secondes, issu du flux ${recording.sourceStream}. Donne les points clés et l'état de synchronisation."
+            val basePrompt = "Tu es l'assistant IA Z-CORE. Rédige un résumé fluide, professionnel et concis en français pour l'enregistrement vocal nommé '${recording.title}' (${recording.fileName}), durée ${recording.durationSeconds} secondes, issu du flux ${recording.sourceStream}. Donne les points clés et l'état de synchronisation."
+            val promptText = if (trimmedPrompt.isNotEmpty()) "$basePrompt\nConsigne utilisateur: $trimmedPrompt" else basePrompt
 
             val jsonBody = JSONObject().apply {
                 put("contents", org.json.JSONArray().apply {
@@ -215,10 +173,10 @@ class AudioRepository(private val db: AppDatabase) {
                 })
             }
 
-            val writer = OutputStreamWriter(conn.outputStream)
-            writer.write(jsonBody.toString())
-            writer.flush()
-            writer.close()
+            OutputStreamWriter(conn.outputStream).use { writer ->
+                writer.write(jsonBody.toString())
+                writer.flush()
+            }
 
             if (conn.responseCode == 200) {
                 val responseStr = conn.inputStream.bufferedReader().use { it.readText() }

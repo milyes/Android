@@ -12,11 +12,13 @@ data class AudioRecording(
     val fileSizeMb: Float,
     val localPath: String,
     val cloudPath: String,
-    val isSynced: Boolean,
-    val syncStatus: String, // "LOCAL_ONLY", "SYNCING", "CLOUD_SYNCED", "ERROR"
+    val isSynced: Boolean = false,
+    val syncStatus: String = "LOCAL_ONLY",
+    val sourceStream: String = "Micro HQ",
     val timestamp: Long = System.currentTimeMillis(),
-    val sourceStream: String = "Flux WAY", // e.g., "Flux WAY", "Z-CORE Capture", "Voice Note"
-    val transcription: String? = null,
-    val aiSummary: String? = null,
-    val waveformData: String = "15,28,45,80,60,30,90,75,40,20,65,85,95,50,30,70,80,40,20,60" // CSV amplitude list
+    val transcription: String = "",
+    val aiSummary: String = "",
+    val waveformData: String = "20,40,60,80,50,70,90,65,45,30",
+    val driveFileId: String? = null,
+    val driveWebLink: String? = null
 )

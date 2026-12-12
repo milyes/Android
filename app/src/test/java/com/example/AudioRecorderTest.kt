@@ -1,52 +1,36 @@
 package com.example
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
-import com.example.data.audio.BasicAudioRecorder
-import org.junit.Assert.*
+import com.example.data.audio.AudioRecorderHelper
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
 class AudioRecorderTest {
 
     @Test
-    fun `internal storage directory exists and is created`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val recorder = BasicAudioRecorder(context)
-        val dir = recorder.getInternalStorageDir()
-        assertTrue(dir.exists())
-        assertTrue(dir.isDirectory)
-        assertEquals("recordings", dir.name)
+    fun `computeNormalizedLevelFromPcm scales silence low and loud tones high`() {
+        val silence = ShortArray(256) { 0 }
+        val loud = ShortArray(256) { 22000 }
+        val silenceLevel = AudioRecorderHelper.computeNormalizedLevelFromPcm(silence, silence.size)
+        val loudLevel = AudioRecorderHelper.computeNormalizedLevelFromPcm(loud, loud.size)
+        assertTrue(silenceLevel <= 5)
+        assertTrue(loudLevel >= 80)
     }
 
     @Test
-    fun `recorder handles initial state correctly`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val recorder = BasicAudioRecorder(context)
-        assertFalse(recorder.isRecording)
-        assertFalse(recorder.isPaused)
-        assertNull(recorder.currentOutputFile)
-        assertEquals(0, recorder.getMaxAmplitude())
-    }
-
-    @Test
-    fun `cancel deletes file when called`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val recorder = BasicAudioRecorder(context)
-        val testFile = File(recorder.getInternalStorageDir(), "test_temp.m4a")
-        testFile.writeText("sample audio data")
-        assertTrue(testFile.exists())
-
-        // Start sets currentOutputFile
-        recorder.start(testFile)
-        recorder.cancel()
-
-        assertFalse(testFile.exists())
-        assertFalse(recorder.isRecording)
+    fun `writeWavHeader writes valid RIFF WAVE header`() {
+        val tempFile = Files.createTempFile("wav_test", ".wav").toFile()
+        try {
+            tempFile.writeBytes(ByteArray(44 + 1000))
+            AudioRecorderHelper.writeWavHeader(tempFile, sampleRate = 48000)
+            val bytes = tempFile.readBytes()
+            assertEquals("RIFF", bytes.copyOfRange(0, 4).toString(Charsets.US_ASCII))
+            assertEquals("WAVE", bytes.copyOfRange(8, 12).toString(Charsets.US_ASCII))
+            assertEquals("data", bytes.copyOfRange(36, 40).toString(Charsets.US_ASCII))
+        } finally {
+            tempFile.delete()
+        }
     }
 }

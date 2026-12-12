@@ -1,3 +1,17 @@
 <resources>
     <string name="app_name">Audio Sync Hub</string>
+    <string name="tab_recorder">Record</string>
+    <string name="tab_files">Files</string>
+    <string name="tab_stream">Live FR</string>
+    <string name="tab_sync">Sync</string>
+    <string name="tab_macros">Macros</string>
+    <string name="tab_ai">AI Studio</string>
+    <string name="google_oauth_web_client_id" translatable="false">906378087737-1cp08tco6e5e0ksdpboajlu4gp7jv1do.apps.googleusercontent.com</string>
+    <string name="drive_sync_notification_channel">Google Drive Sync</string>
+    <string name="drive_not_authorized">Autorisation Google Drive requise</string>
+    <string name="drive_sync_in_progress">Synchronisation Google Drive en cours</string>
+    <string name="ai_mode_audio_label">Audio IA</string>
+    <string name="ai_mode_vision_label">IA22 Vision</string>
+    <string name="ai_mode_forensic_label">Forensic 0-Dep</string>
+    <string name="ai_open_html5_module">Ouvrir Module HTML5</string>
 </resources>

@@ -3,86 +3,57 @@ package com.example.data.audio
 import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
-import android.util.Log
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.io.RandomAccessFile
+import kotlin.math.sqrt
 
-/**
- * Common contract for an AudioRecorder utility using Android's MediaRecorder API.
- */
-interface AudioRecorder {
-    val isRecording: Boolean
-    val isPaused: Boolean
-    val currentOutputFile: File?
-
-    /**
-     * Starts recording audio to the specified [outputFile].
-     * @return true if recording successfully started, false otherwise.
-     */
-    fun start(outputFile: File): Boolean
-
-    /**
-     * Starts recording audio and saves the file directly into app's internal storage directory.
-     * @param fileName optional custom filename. If null or blank, generates a timestamped name.
-     * @return The target [File] if started successfully, null otherwise.
-     */
-    fun startInInternalStorage(fileName: String? = null): File?
-
-    /**
-     * Pauses the current recording (Android 7.0+).
-     */
-    fun pause()
-
-    /**
-     * Resumes the paused recording (Android 7.0+).
-     */
-    fun resume()
-
-    /**
-     * Stops the recording, releases the MediaRecorder, and returns the saved [File] in internal storage.
-     */
-    fun stop(): File?
-
-    /**
-     * Cancels the recording and deletes any partial recorded file.
-     */
-    fun cancel()
-
-    /**
-     * Returns the maximum peak amplitude since the last call (0..32767).
-     */
-    fun getMaxAmplitude(): Int
-
-    /**
-     * Returns the default internal storage directory dedicated for audio recordings.
-     */
-    fun getInternalStorageDir(): File
+enum class AudioQualityProfile(
+    val label: String,
+    val extension: String,
+    val sampleRate: Int,
+    val bitRate: Int,
+    val mimeType: String
+) {
+    STUDIO_AAC_HQ(
+        label = "Studio AAC 256k (48kHz)",
+        extension = "m4a",
+        sampleRate = 48000,
+        bitRate = 256000,
+        mimeType = "audio/mp4"
+    ),
+    MASTER_WAV_48K(
+        label = "Master WAV PCM (48kHz 16-bit)",
+        extension = "wav",
+        sampleRate = 48000,
+        bitRate = 1536000,
+        mimeType = "audio/wav"
+    ),
+    VOICE_COMPACT(
+        label = "Voice AAC 96k (32kHz)",
+        extension = "m4a",
+        sampleRate = 32000,
+        bitRate = 96000,
+        mimeType = "audio/mp4"
+    )
 }
 
-/**
- * Robust implementation of [AudioRecorder] utilizing Android's [MediaRecorder].
- * Captures microphone audio, encodes with AAC into an MPEG-4 (.m4a) container,
- * and saves to application internal storage.
- */
-class BasicAudioRecorder(private val context: Context) : AudioRecorder {
+object AudioRecorderHelper {
 
-    private val tag = "BasicAudioRecorder"
-
-    private var mediaRecorder: MediaRecorder? = null
-
-    override var isRecording: Boolean = false
-        private set
-
-    override var isPaused: Boolean = false
-        private set
-
-    override var currentOutputFile: File? = null
-        private set
+    fun createTargetFile(
+        context: Context,
+        customName: String?,
+        profile: AudioQualityProfile
+    ): File {
+        val dir = File(context.filesDir, "recordings").apply { mkdirs() }
+        val cleanBase = (customName?.trim().orEmpty().ifBlank { "capture_${System.currentTimeMillis()}" })
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .substringBeforeLast(".")
+            .ifBlank { "capture_${System.currentTimeMillis()}" }
+        return File(dir, "$cleanBase.${profile.extension}")
+    }
 
     @Suppress("DEPRECATION")
-    private fun createMediaRecorder(): MediaRecorder {
+    fun createMediaRecorder(context: Context): MediaRecorder {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MediaRecorder(context)
         } else {
@@ -90,146 +61,66 @@ class BasicAudioRecorder(private val context: Context) : AudioRecorder {
         }
     }
 
-    override fun getInternalStorageDir(): File {
-        val dir = File(context.filesDir, "recordings")
-        if (!dir.exists()) {
-            dir.mkdirs()
+    fun computeNormalizedLevelFromPcm(buffer: ShortArray, readCount: Int): Int {
+        if (readCount <= 0) return 0
+        var sumSq = 0.0
+        for (i in 0 until readCount) {
+            val s = buffer[i].toDouble()
+            sumSq += s * s
         }
-        return dir
+        val rms = sqrt(sumSq / readCount)
+        return ((rms / 32767.0) * 100.0 * 3.2).toInt().coerceIn(2, 100)
     }
 
-    override fun startInInternalStorage(fileName: String?): File? {
-        val cleanName = if (fileName.isNullOrBlank()) {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            "recording_$timestamp.m4a"
-        } else {
-            val sanitized = fileName.trim().replace("[^a-zA-Z0-9._-]".toRegex(), "_")
-            if (sanitized.endsWith(".m4a") || sanitized.endsWith(".mp4") || sanitized.endsWith(".aac")) {
-                sanitized
-            } else {
-                "$sanitized.m4a"
-            }
-        }
-
-        val targetFile = File(getInternalStorageDir(), cleanName)
-        val started = start(targetFile)
-        return if (started) targetFile else null
+    fun normalizeMaxAmplitude(rawAmplitude: Int): Int {
+        if (rawAmplitude <= 0) return 4
+        return ((rawAmplitude / 32767.0) * 100.0).toInt().coerceIn(4, 100)
     }
 
-    override fun start(outputFile: File): Boolean {
-        return try {
-            stopAndRelease()
+    fun writeWavHeader(
+        file: File,
+        sampleRate: Int,
+        channels: Int = 1,
+        bitsPerSample: Int = 16
+    ) {
+        if (!file.exists()) return
+        val totalAudioLen = (file.length() - 44L).coerceAtLeast(0L)
+        val totalDataLen = totalAudioLen + 36L
+        val byteRate = (sampleRate * channels * bitsPerSample / 8).toLong()
 
-            currentOutputFile = outputFile
-            val parentDir = outputFile.parentFile
-            if (parentDir != null && !parentDir.exists()) {
-                parentDir.mkdirs()
-            }
-
-            val recorder = createMediaRecorder().apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(128000)
-                setAudioSamplingRate(44100)
-                setOutputFile(outputFile.absolutePath)
-                prepare()
-                start()
-            }
-
-            mediaRecorder = recorder
-            isRecording = true
-            isPaused = false
-            Log.d(tag, "MediaRecorder started successfully, saving to: ${outputFile.absolutePath}")
-            true
-        } catch (e: Exception) {
-            Log.e(tag, "Failed to start MediaRecorder", e)
-            stopAndRelease()
-            false
-        }
-    }
-
-    override fun pause() {
-        if (isRecording && !isPaused) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                try {
-                    mediaRecorder?.pause()
-                    isPaused = true
-                    Log.d(tag, "MediaRecorder paused")
-                } catch (e: Exception) {
-                    Log.e(tag, "Error pausing MediaRecorder", e)
-                }
-            }
-        }
-    }
-
-    override fun resume() {
-        if (isRecording && isPaused) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                try {
-                    mediaRecorder?.resume()
-                    isPaused = false
-                    Log.d(tag, "MediaRecorder resumed")
-                } catch (e: Exception) {
-                    Log.e(tag, "Error resuming MediaRecorder", e)
-                }
-            }
-        }
-    }
-
-    override fun getMaxAmplitude(): Int {
-        return try {
-            if (isRecording && !isPaused) {
-                mediaRecorder?.maxAmplitude ?: 0
-            } else {
-                0
-            }
-        } catch (e: Exception) {
-            0
-        }
-    }
-
-    override fun stop(): File? {
-        val file = currentOutputFile
-        try {
-            if (isRecording) {
-                mediaRecorder?.stop()
-                Log.d(tag, "MediaRecorder stopped. File saved to internal storage: ${file?.absolutePath}")
-            }
-        } catch (e: Exception) {
-            Log.e(tag, "Error stopping MediaRecorder", e)
-        } finally {
-            stopAndRelease()
-        }
-        return file
-    }
-
-    override fun cancel() {
-        try {
-            currentOutputFile?.let {
-                if (it.exists()) {
-                    it.delete()
-                    Log.d(tag, "Canceled recording and deleted file: ${it.absolutePath}")
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(tag, "Error deleting canceled recording file", e)
-        } finally {
-            stopAndRelease()
-        }
-    }
-
-    private fun stopAndRelease() {
-        try {
-            mediaRecorder?.reset()
-            mediaRecorder?.release()
-        } catch (e: Exception) {
-            Log.e(tag, "Error releasing MediaRecorder", e)
-        } finally {
-            mediaRecorder = null
-            isRecording = false
-            isPaused = false
-            currentOutputFile = null
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(0)
+            val header = ByteArray(44)
+            header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte()
+            header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
+            header[4] = (totalDataLen and 0xff).toByte()
+            header[5] = ((totalDataLen shr 8) and 0xff).toByte()
+            header[6] = ((totalDataLen shr 16) and 0xff).toByte()
+            header[7] = ((totalDataLen shr 24) and 0xff).toByte()
+            header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte()
+            header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
+            header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte()
+            header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
+            header[16] = 16; header[17] = 0; header[18] = 0; header[19] = 0
+            header[20] = 1; header[21] = 0
+            header[22] = channels.toByte(); header[23] = 0
+            header[24] = (sampleRate and 0xff).toByte()
+            header[25] = ((sampleRate shr 8) and 0xff).toByte()
+            header[26] = ((sampleRate shr 16) and 0xff).toByte()
+            header[27] = ((sampleRate shr 24) and 0xff).toByte()
+            header[28] = (byteRate and 0xff).toByte()
+            header[29] = ((byteRate shr 8) and 0xff).toByte()
+            header[30] = ((byteRate shr 16) and 0xff).toByte()
+            header[31] = ((byteRate shr 24) and 0xff).toByte()
+            header[32] = (channels * bitsPerSample / 8).toByte(); header[33] = 0
+            header[34] = bitsPerSample.toByte(); header[35] = 0
+            header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte()
+            header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
+            header[40] = (totalAudioLen and 0xff).toByte()
+            header[41] = ((totalAudioLen shr 8) and 0xff).toByte()
+            header[42] = ((totalAudioLen shr 16) and 0xff).toByte()
+            header[43] = ((totalAudioLen shr 24) and 0xff).toByte()
+            raf.write(header, 0, 44)
         }
     }
 }

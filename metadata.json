@@ -1,6 +1,8 @@
 {
   "name": "Audio Sync Hub",
-  "description": "Voice recorder, Google Drive & rclone sync manager, Termux command macros, and AI audio analyzer.",
+  "description": "Local high-quality audio recorder, live French stream player, Google Drive cloud sync manager, Termux macro launcher, and AI23N Vision & Forensic Studio.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

@@ -1,0 +1,88 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI23N — Zero-Dep Studio</title>
+<style>
+:root{--bg:#060a12;--card:#0f172a;--bd:#1e293b;--ac:#38bdf8;--ok:#10b981;--wn:#f59e0b;--er:#ef4444;--tx:#e2e8f0}
+*{box-sizing:border-box;font-family:monospace}body{background:var(--bg);color:var(--tx);margin:0;padding:12px}
+.hd,.pn{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px;margin-bottom:12px}
+.hd{display:flex;justify-content:space-between;align-items:center}h1{color:var(--ac);font-size:1rem;margin:0}
+.tabs{display:flex;gap:6px;margin-bottom:12px}.tab{background:var(--card);border:1px solid var(--bd);color:#94a3b8;padding:9px 12px;border-radius:6px;cursor:pointer;font-weight:bold;font-size:.82rem}
+.tab.active{background:#0284c7;color:#fff;border-color:var(--ac)}.pn{display:none}.pn.active{display:block}
+input,select,button{width:100%;padding:10px;margin:5px 0;border-radius:6px;border:1px solid #334155;background:#020617;color:#f8fafc;font-size:.85rem}
+button{background:#0284c7;border:none;font-weight:bold;cursor:pointer}button.ok{background:#059669}button.wn{background:#d97706}button.dg{background:#dc2626;width:auto;padding:6px 10px}
+.st{padding:9px;border-radius:6px;margin-top:8px;font-size:.8rem;display:none;word-break:break-all}.st.ok{display:block;background:#064e3b;border:1px solid var(--ok);color:#a7f3d0}.st.er{display:block;background:#7f1d1d;border:1px solid var(--er);color:#fecaca}
+pre{background:#020617;border:1px solid var(--bd);padding:10px;border-radius:6px;overflow-x:auto;color:#a7f3d0;font-size:.78rem;max-height:320px}
+iframe{width:100%;height:380px;border:1px solid var(--bd);border-radius:6px;background:#090d16;margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.box{background:#020617;border:1px solid var(--bd);padding:8px;border-radius:6px}.box b{color:var(--ac);display:block;margin-top:2px}
+</style></head><body>
+<div class="hd"><div><h1>AI23N — STUDIO FORENSIC (0-DEP)</h1><small style="color:#94a3b8">AES-256-GCM • Merkle • ISO 9660</small></div><button class="dg" onclick="purge()">Purger RAM</button></div>
+<div class="tabs"><div class="tab active" onclick="tab(0)">01. Analyse & PII</div><div class="tab" onclick="tab(1)">02. Merkle & MD/JSON</div><div class="tab" onclick="tab(2)">03. Coffre .BIN/.ISO</div></div>
+<div class="pn active" id="p0">
+  <input type="file" id="inFiles" multiple accept=".html,.htm,.json,.txt" onchange="ingest()">
+  <div class="grid"><div class="box">Fichiers<b id="sF">0</b></div><div class="box">Fiches<b id="sD">0</b></div><div class="box">PII Masquées<b id="sP">0</b></div><div class="box">Merkle Root<b id="sM">-</b></div></div>
+  <pre id="vAnalysis">Importez vos fichiers HTML/JSON...</pre>
+</div>
+<div class="pn" id="p1">
+  <pre id="vMerkle">En attente de fichiers...</pre>
+  <button onclick="dlMd()">Télécharger AI23N_REPORT.md</button>
+  <button class="ok" onclick="dlJson()">Télécharger AI23N_MANIFEST.json</button>
+</div>
+<div class="pn" id="p2">
+  <input type="password" id="ePwd" placeholder="Mot de passe maître AES-256-GCM">
+  <select id="sMode"><option value="masked">Sceller version anonymisée</option><option value="raw">Sceller fichiers bruts</option></select>
+  <button onclick="seal(false)">Générer AI23N_GCM_VAULT.bin</button>
+  <button class="wn" onclick="seal(true)">Générer AI23N_FORENSIC_VAULT.iso</button>
+  <div id="eSt" class="st"></div><hr style="border-color:#1e293b;margin:14px 0">
+  <input type="file" id="vIn" accept=".bin,.iso">
+  <input type="password" id="dPwd" placeholder="Mot de passe de déchiffrement">
+  <button class="ok" onclick="unlock()">Vérifier GCM & Déchiffrer</button>
+  <div id="dSt" class="st"></div>
+  <div id="sbBox" style="display:none"><select id="uSel" onchange="showSb()"></select><iframe id="sb" sandbox=""></iframe></div>
+</div>
+<script>
+const MAGIC=new TextEncoder().encode("AI23N_GCM_V4\x00\x00\x00\x00");
+let S={f:{},m:{},h:{},r:[],p:0,mr:""},U={};
+const $=id=>document.getElementById(id);
+function tab(n){document.querySelectorAll(".tab").forEach((e,i)=>e.classList.toggle("active",i===n));document.querySelectorAll(".pn").forEach((e,i)=>e.classList.toggle("active",i===n));}
+function purge(){S={f:{},m:{},h:{},r:[],p:0,mr:""};U={};$("sF").textContent=$("sD").textContent=$("sP").textContent="0";$("sM").textContent="-";$("vAnalysis").textContent=$("vMerkle").textContent="RAM purgée.";$("sbBox").style.display="none";}
+async function sha256(b){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b))).map(x=>x.toString(16).padStart(2,"0")).join("");}
+async function merkle(list){if(!list.length)return"";let l=[...list].sort();while(l.length>1){if(l.length%2)l.push(l[l.length-1]);let n=[];for(let i=0;i<l.length;i+=2)n.push(await sha256(new TextEncoder().encode(l[i]+l[i+1])));l=n;}return l[0];}
+function mask(t){let c=0;[[/\b\d{15}\b/g,"[IMEI]"],[/\b[0-9a-f]{16,32}\b/gi,"[HEX_ID]"],[/\b\d{1,3}(?:\.\d{1,3}){3}\b/g,"[IPV4]"],[/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,"[EMAIL]"]].forEach(([rx,rp])=>{t=t.replace(rx,()=>{c++;return rp;});});return{t,c};}
+function parse(n,txt){
+  const p=txt.replace(/<[^>]+>/g,"\n"),out=[];
+  if(p.includes("ANDROID DEVICE CONFIGURATION SERVICE")){const g=k=>(p.match(new RegExp(k+"\\s*:\\s*([^\\n]+)"))||[])[1]?.trim()||"N/A";out.push({src:"Google",file:n,model:g("Modèle"),tz:g("Fuseau horaire"),reg:g("Heure d'inscription"),last:g("Heure de la dernière connexion de données")});}
+  else if(p.includes("Type d’appareil")){const b=p.split(/Appareil Android \d+/),d=p.match(/\d{1,2}\s+[a-zéû]+\s+\d{4}\s+à\s+\d{2}:\d{2}/gi)||[];b.slice(1).forEach((x,i)=>{out.push({src:"Facebook",file:n,model:(x.match(/Type d’appareil\s*([^\n]+)/)||[])[1]?.trim()||"?",loc:(x.match(/Device Locale\s*([^\n]+)/)||[])[1]?.trim()||"?",date:d[i]||"?"});});}
+  return out;
+}
+async function ingest(){
+  for(const f of $("inFiles").files){const b=await f.arrayBuffer(),t=new TextDecoder().decode(b);S.f[f.name]=t;S.h[f.name]=await sha256(b);const r=mask(t);S.m[f.name]=r.t;S.p+=r.c;S.r.push(...parse(f.name,t));}
+  S.mr=await merkle(Object.values(S.h));$("sF").textContent=Object.keys(S.f).length;$("sD").textContent=S.r.length;$("sP").textContent=S.p;$("sM").textContent=S.mr?S.mr.slice(0,12)+"...":"-";
+  $("vAnalysis").textContent=JSON.stringify(S.r,null,2);$("vMerkle").textContent=JSON.stringify({merkle_root:S.mr,sha256:S.h},null,2);
+}
+function dl(b,n){const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=n;a.click();}
+function dlMd(){dl(new Blob([`# AI23N Report\n- UTC: ${new Date().toISOString()}\n- Merkle: \`${S.mr}\`\n\`\`\`json\n${JSON.stringify(S.r,null,2)}\n\`\`\``],{type:"text/markdown"}),"AI23N_REPORT.md");}
+function dlJson(){dl(new Blob([JSON.stringify({utc:new Date().toISOString(),merkle:S.mr,hashes:S.h,records:S.r},null,2)],{type:"application/json"}),"AI23N_MANIFEST.json");}
+async function dKey(p,s){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(p),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt:s,iterations:300000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
+function toIso(bin){const SEC=2048,fs=Math.ceil(bin.length/SEC),tot=20+fs,iso=new Uint8Array(tot*SEC),e=s=>new TextEncoder().encode(s),dv=new DataView(iso.buffer);iso[16*SEC]=1;iso.set(e("CD001"),16*SEC+1);iso[16*SEC+6]=1;iso.set(e("AI23N_VAULT".padEnd(32," ")),16*SEC+40);dv.setUint32(16*SEC+80,tot,true);dv.setUint32(16*SEC+84,tot,false);dv.setUint16(16*SEC+128,SEC,true);dv.setUint16(16*SEC+130,SEC,false);iso[17*SEC]=255;iso.set(e("CD001"),17*SEC+1);iso[17*SEC+6]=1;iso.set(bin,20*SEC);return iso;}
+async function seal(asIso){
+  const pwd=$("ePwd").value,st=$("eSt");if(!pwd||!Object.keys(S.f).length){st.className="st er";st.textContent="[!] Fichiers ou mot de passe manquants.";return;}
+  const pay=JSON.stringify({utc:new Date().toISOString(),merkle:S.mr,hashes:S.h,records:S.r,contents:$("sMode").value==="masked"?S.m:S.f});
+  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),k=await dKey(pwd,salt);
+  const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},k,new TextEncoder().encode(pay)));
+  const bin=new Uint8Array(44+ct.length);bin.set(MAGIC,0);bin.set(salt,16);bin.set(iv,32);bin.set(ct,44);
+  if(asIso){const iso=toIso(bin);dl(new Blob([iso]),"AI23N_FORENSIC_VAULT.iso");st.className="st ok";st.textContent="[OK] ISO généré • SHA256: "+await sha256(iso.buffer);}
+  else{dl(new Blob([bin]),"AI23N_GCM_VAULT.bin");st.className="st ok";st.textContent="[OK] BIN généré • SHA256: "+await sha256(bin.buffer);}
+}
+async function unlock(){
+  const f=$("vIn").files[0],pwd=$("dPwd").value,st=$("dSt");if(!f||!pwd){st.className="st er";st.textContent="[!] Sélectionnez un fichier et le mot de passe.";return;}
+  try{
+    const raw=new Uint8Array(await f.arrayBuffer()),sig=Array.from(MAGIC.slice(0,12));let off=-1;
+    for(let i=0;i<=raw.length-16;i++){if(sig.every((v,j)=>raw[i+j]===v)){off=i;break;}}
+    if(off===-1)throw 0;
+    const b=raw.slice(off),salt=b.slice(16,32),iv=b.slice(32,44);let ct=b.slice(44),end=ct.length;while(end>0&&ct[end-1]===0)end--;ct=ct.slice(0,end);
+    const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv},await dKey(pwd,salt),ct),j=JSON.parse(new TextDecoder().decode(pt));
+    U={"MANIFESTE.json":JSON.stringify({utc:j.utc,merkle:j.merkle,records:j.records},null,2),...(j.contents||{})};
+    $("uSel").innerHTML=Object.keys(U).map(k=>`<option value="${k}">${k}</option>`).join("");showSb();$("sbBox").style.display="block";st.className="st ok";st.textContent="[OK] Déchiffré en RAM.";
+  }catch{st.className="st er";st.textContent="[ERREUR] Mot de passe incorrect ou fichier altéré.";}
+}
+function showSb(){const k=$("uSel").value,v=U[k]||"";$("sb").srcdoc=k.endsWith(".json")?`<pre style="color:#a7f3d0;white-space:pre-wrap">${v.replace(/</g,"&lt;")}</pre>`:v;}
+</script></body></html>
