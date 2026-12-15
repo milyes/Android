@@ -20,11 +20,13 @@ import com.example.data.cloud.GoogleDriveSyncManager
 import com.example.data.cloud.GoogleDriveSyncWorker
 import com.example.data.cloud.formatBytes
 import com.example.data.local.AppDatabase
+import com.example.data.local.SqliteDiagnostics
 import com.example.data.model.AppLanguage
 import com.example.data.model.AudioRecording
 import com.example.data.model.BackgroundTaskState
 import com.example.data.model.CommandMacro
 import com.example.data.model.FrenchChannelsCatalog
+import com.example.data.model.GoogleAccountEntity
 import com.example.data.model.LanceBinFileState
 import com.example.data.model.RcloneParams
 import com.example.data.model.StreamChannel
@@ -49,13 +51,17 @@ enum class NavigationTab {
     AI_STUDIO
 }
 
-data class FirebaseAuthState(
+data class GoogleAccountUiState(
     val isSignedIn: Boolean = false,
+    val isDriveAuthorized: Boolean = false,
     val email: String? = null,
     val displayName: String? = null,
+    val photoUrl: String? = null,
     val uid: String = "",
-    val provider: String = "Google Drive OAuth2",
-    val isAnonymous: Boolean = false
+    val provider: String = "Google Identity + OAuth2",
+    val isAuthLoading: Boolean = false,
+    val lastVerifiedAt: Long? = null,
+    val authErrorMessage: String? = null
 )
 
 data class PlayerState(
@@ -83,27 +89,38 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val db = AppDatabase.getInstance(application)
     private val repository = AudioRepository(db)
-    private val driveAuthManager = GoogleDriveAuthManager(application)
+    private val driveAuthManager = GoogleDriveAuthManager(application, repository)
     private val driveSyncManager = GoogleDriveSyncManager()
 
     val driveAccountState: StateFlow<DriveAccountState> = driveAuthManager.accountState
     val pendingAuthResolution: StateFlow<PendingIntent?> = driveAuthManager.pendingResolution
+    val pendingGoogleSignInIntent: StateFlow<Intent?> = driveAuthManager.pendingGoogleSignInIntent
     val remoteDriveFiles = MutableStateFlow<List<DriveRemoteFile>>(emptyList())
     val isLoadingRemoteFiles = MutableStateFlow(false)
+    val isVerifyingLive = MutableStateFlow(false)
+    val isLocalOfflineMode = MutableStateFlow(false)
     val uploadProgress = MutableStateFlow<DriveUploadProgress?>(null)
+    val sqliteDiagnostics = MutableStateFlow<SqliteDiagnostics?>(null)
 
-    val authState: StateFlow<FirebaseAuthState> = driveAuthManager.accountState
+    val savedGoogleAccounts: StateFlow<List<GoogleAccountEntity>> = repository.allGoogleAccounts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val authState: StateFlow<GoogleAccountUiState> = driveAuthManager.accountState
         .map { drive ->
-            FirebaseAuthState(
-                isSignedIn = drive.isSignedIn && drive.isDriveAuthorized,
+            GoogleAccountUiState(
+                isSignedIn = drive.isSignedIn,
+                isDriveAuthorized = drive.isDriveAuthorized,
                 email = drive.email,
                 displayName = drive.displayName,
-                uid = drive.targetFolderId ?: (drive.email?.substringBefore("@") ?: ""),
-                provider = if (drive.isManualToken) "Google OAuth2 Bearer" else "Google Drive OAuth2",
-                isAnonymous = false
+                photoUrl = drive.photoUrl,
+                uid = drive.targetFolderId ?: (drive.email ?: ""),
+                provider = if (drive.isManualToken) "Google OAuth2 Bearer" else "Google Credential + OAuth2",
+                isAuthLoading = drive.isAuthLoading,
+                lastVerifiedAt = drive.lastVerifiedAt,
+                authErrorMessage = drive.authErrorMessage
             )
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, FirebaseAuthState())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, GoogleAccountUiState())
 
     val isAutoSyncEnabled: StateFlow<Boolean> = driveAuthManager.autoSyncPreference
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -152,6 +169,19 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.seedInitialDataIfEmpty()
             checkAndInitLanceBinFile()
+            refreshSqliteDiagnostics()
+        }
+
+        viewModelScope.launch {
+            combine(
+                repository.recordingsCount,
+                repository.syncLogsCount,
+                repository.macrosCount,
+                savedGoogleAccounts
+            ) { _, _, _, _ -> Unit }
+                .collect {
+                    refreshSqliteDiagnostics()
+                }
         }
 
         viewModelScope.launch {
@@ -295,16 +325,124 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun signInWithGoogle(activityContext: Context) {
+    fun enterLocalOfflineMode() {
+        isLocalOfflineMode.value = true
+    }
+
+    fun promptRealAccountConnection() {
+        isLocalOfflineMode.value = false
+    }
+
+    fun attemptAutoGoogleSignIn(activityContext: Context) {
         viewModelScope.launch {
-            driveAuthManager.signInAndAuthorize(activityContext, rcloneParams.value.driveScope)
+            driveAuthManager.attemptAutoSignIn(activityContext, rcloneParams.value.driveScope)
                 .onSuccess {
-                    refreshDriveStatusAndFiles(silent = false)
-                    Toast.makeText(getApplication(), "Google Drive connecté!", Toast.LENGTH_SHORT).show()
+                    isLocalOfflineMode.value = false
+                    if (it.hasValidToken) refreshDriveStatusAndFiles(silent = true)
+                }
+        }
+    }
+
+    fun signInWithGoogle(activityContext: Context, alsoAuthorizeDrive: Boolean = true) {
+        viewModelScope.launch {
+            driveAuthManager.signInAndAuthorize(
+                activityContext = activityContext,
+                driveScope = rcloneParams.value.driveScope,
+                alsoAuthorizeDrive = alsoAuthorizeDrive
+            )
+                .onSuccess { state ->
+                    if (state.isSignedIn) {
+                        isLocalOfflineMode.value = false
+                    }
+                    if (state.hasValidToken) {
+                        refreshDriveStatusAndFiles(silent = false)
+                        Toast.makeText(getApplication(), "Mode Réel actif: ${state.email ?: "Compte Google"}", Toast.LENGTH_SHORT).show()
+                    } else if (state.isSignedIn) {
+                        Toast.makeText(getApplication(), "Connecté: ${state.email ?: "Compte Google"}", Toast.LENGTH_SHORT).show()
+                    }
                 }
                 .onFailure { err ->
                     Toast.makeText(getApplication(), err.message ?: "Connexion Google requise", Toast.LENGTH_LONG).show()
                 }
+        }
+    }
+
+    fun connectWithGoogleOAuthDirect(activityContext: Context) {
+        viewModelScope.launch {
+            driveAuthManager.connectViaOAuthConsent(activityContext, rcloneParams.value.driveScope)
+                .onSuccess { state ->
+                    if (state.isSignedIn) isLocalOfflineMode.value = false
+                    if (state.hasValidToken) {
+                        refreshDriveStatusAndFiles(silent = false)
+                        Toast.makeText(getApplication(), "OAuth2 Google connecté!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .onFailure { err ->
+                    Toast.makeText(getApplication(), err.message ?: "Autorisation OAuth2 requise", Toast.LENGTH_LONG).show()
+                }
+        }
+    }
+
+    fun handleGoogleSignInIntentResult(data: Intent?) {
+        viewModelScope.launch {
+            driveAuthManager.handleGoogleSignInIntentResult(data, rcloneParams.value.driveScope)
+                .onSuccess { state ->
+                    if (state.isSignedIn) isLocalOfflineMode.value = false
+                    if (state.hasValidToken) {
+                        refreshDriveStatusAndFiles(silent = false)
+                    }
+                    Toast.makeText(getApplication(), "Connecté: ${state.email ?: "Google"}", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { err ->
+                    Toast.makeText(getApplication(), err.message ?: "Connexion Google annulée", Toast.LENGTH_LONG).show()
+                }
+        }
+    }
+
+    fun consumePendingGoogleSignInIntent() {
+        driveAuthManager.consumePendingGoogleSignInIntent()
+    }
+
+    fun verifyLiveGoogleConnection() {
+        viewModelScope.launch {
+            isVerifyingLive.value = true
+            driveAuthManager.verifyLiveGoogleConnection(rcloneParams.value.driveScope)
+                .onSuccess { state ->
+                    refreshDriveStatusAndFiles(silent = false)
+                    Toast.makeText(
+                        getApplication(),
+                        "Session vérifiée en direct: ${state.email ?: "Google"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                .onFailure { err ->
+                    Toast.makeText(
+                        getApplication(),
+                        err.message ?: "Échec de vérification en direct",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            isVerifyingLive.value = false
+        }
+    }
+
+    fun switchGoogleAccount(account: GoogleAccountEntity, activityContext: Context) {
+        viewModelScope.launch {
+            driveAuthManager.switchSavedAccount(account)
+            isLocalOfflineMode.value = false
+            driveAuthManager.authorizeGoogleDrive(activityContext, rcloneParams.value.driveScope)
+                .onSuccess { refreshDriveStatusAndFiles(silent = false) }
+        }
+    }
+
+    fun removeSavedGoogleAccount(email: String) {
+        viewModelScope.launch {
+            if (driveAccountState.value.email == email) {
+                driveAuthManager.signOut()
+                remoteDriveFiles.value = emptyList()
+            }
+            repository.removeGoogleAccount(email)
+            refreshSqliteDiagnostics()
         }
     }
 
@@ -321,7 +459,10 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     fun handleDriveAuthorizationIntentResult(data: Intent?) {
         viewModelScope.launch {
             driveAuthManager.handleAuthorizationIntentResult(data)
-                .onSuccess { refreshDriveStatusAndFiles(silent = false) }
+                .onSuccess { state ->
+                    if (state.isSignedIn) isLocalOfflineMode.value = false
+                    refreshDriveStatusAndFiles(silent = false)
+                }
         }
     }
 
@@ -341,6 +482,23 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             driveAuthManager.signOut()
             remoteDriveFiles.value = emptyList()
+            refreshSqliteDiagnostics()
+        }
+    }
+
+    fun refreshSqliteDiagnostics() {
+        viewModelScope.launch {
+            sqliteDiagnostics.value = runCatching {
+                repository.inspectSqliteDatabase(getApplication())
+            }.getOrNull()
+        }
+    }
+
+    fun clearSyncLogs() {
+        viewModelScope.launch {
+            repository.clearSyncLogs()
+            refreshSqliteDiagnostics()
+            Toast.makeText(getApplication(), "Journaux SQLite purgés", Toast.LENGTH_SHORT).show()
         }
     }
 

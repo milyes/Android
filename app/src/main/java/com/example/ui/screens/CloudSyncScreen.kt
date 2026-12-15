@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,10 +11,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,7 +28,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.cloud.formatBytes
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
@@ -31,6 +39,8 @@ import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldSynced
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextSecondary
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun CloudSyncScreen(
@@ -40,16 +50,20 @@ fun CloudSyncScreen(
     BackHandler { viewModel.setTab(NavigationTab.RECORDER_VAULT) }
 
     val context = LocalContext.current
-    val driveState by viewModel.driveAccountState.collectAsState()
-    val remoteFiles by viewModel.remoteDriveFiles.collectAsState()
-    val isLoadingFiles by viewModel.isLoadingRemoteFiles.collectAsState()
-    val isSyncing by viewModel.isSyncingActive.collectAsState()
-    val syncPercent by viewModel.syncProgressPercent.collectAsState()
-    val uploadProgress by viewModel.uploadProgress.collectAsState()
-    val syncLogs by viewModel.syncLogs.collectAsState()
-    val isAutoSync by viewModel.isAutoSyncEnabled.collectAsState()
+    val driveState by viewModel.driveAccountState.collectAsStateWithLifecycle()
+    val savedAccounts by viewModel.savedGoogleAccounts.collectAsStateWithLifecycle()
+    val sqliteDiag by viewModel.sqliteDiagnostics.collectAsStateWithLifecycle()
+    val remoteFiles by viewModel.remoteDriveFiles.collectAsStateWithLifecycle()
+    val isLoadingFiles by viewModel.isLoadingRemoteFiles.collectAsStateWithLifecycle()
+    val isVerifyingLive by viewModel.isVerifyingLive.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncingActive.collectAsStateWithLifecycle()
+    val syncPercent by viewModel.syncProgressPercent.collectAsStateWithLifecycle()
+    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
+    val syncLogs by viewModel.syncLogs.collectAsStateWithLifecycle()
+    val isAutoSync by viewModel.isAutoSyncEnabled.collectAsStateWithLifecycle()
 
     var manualTokenInput by remember { mutableStateOf("") }
+    var showManualTokenSection by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -74,33 +88,86 @@ fun CloudSyncScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = if (driveState.isSignedIn) EmeraldSynced else CyanPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (driveState.isSignedIn) {
+                                        "MODE RÉEL • Compte Google & Drive"
+                                    } else {
+                                        "MODE LOCAL • Connexion Google"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (driveState.isSignedIn) EmeraldSynced else CyanPrimary
+                                )
+                            }
                             Text(
-                                text = "Google Drive Sync Manager",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = CyanPrimary
-                            )
-                            Text(
-                                text = if (driveState.hasValidToken) {
-                                    "Connecté: ${driveState.email ?: driveState.displayName ?: "Compte Google"}"
-                                } else {
-                                    "Non connecté à Google Drive"
+                                text = when {
+                                    driveState.hasValidToken ->
+                                        "Connecté: ${driveState.email ?: driveState.displayName ?: "Compte Google"} • Drive OK"
+                                    driveState.isSignedIn ->
+                                        "Compte Google: ${driveState.email ?: driveState.displayName ?: "Connecté"} (Drive non autorisé)"
+                                    else -> "Aucun compte Google connecté"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (driveState.hasValidToken) EmeraldSynced else TextSecondary
+                                color = when {
+                                    driveState.hasValidToken -> EmeraldSynced
+                                    driveState.isSignedIn -> CyanPrimary
+                                    else -> TextSecondary
+                                }
                             )
+                            driveState.displayName?.takeIf { it.isNotBlank() && it != driveState.email }?.let { name ->
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            driveState.lastVerifiedAt?.let { ts ->
+                                val formatted = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ts))
+                                Text(
+                                    text = "Vérifié en direct à $formatted",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSynced
+                                )
+                            }
                         }
-                        if (driveState.hasValidToken) {
+                        if (driveState.isSignedIn) {
                             IconButton(
                                 onClick = viewModel::signOutGoogleDrive,
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("drive_signout_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = "Déconnecter Google Drive",
+                                    contentDescription = "Déconnecter le compte Google",
                                     tint = CrimsonError
                                 )
                             }
+                        }
+                    }
+
+                    driveState.authErrorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CrimsonError.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonError,
+                                modifier = Modifier.padding(10.dp)
+                            )
                         }
                     }
 
@@ -112,37 +179,88 @@ fun CloudSyncScreen(
                         )
                     }
 
-                    if (!driveState.hasValidToken) {
-                        Button(
-                            onClick = { viewModel.signInWithGoogle(context) },
+                    Button(
+                        onClick = { viewModel.signInWithGoogle(context, alsoAuthorizeDrive = true) },
+                        enabled = !driveState.isAuthLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("drive_signin_btn")
+                    ) {
+                        if (driveState.isAuthLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (driveState.isSignedIn) Icons.Filled.AccountCircle else Icons.Filled.CloudDone,
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (driveState.isSignedIn) "Changer de compte Google" else "Connexion Compte Google (Mode Réel)",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (!driveState.isSignedIn) {
+                        OutlinedButton(
+                            onClick = { viewModel.connectWithGoogleOAuthDirect(context) },
+                            enabled = !driveState.isAuthLoading,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .testTag("drive_signin_btn")
+                                .testTag("drive_oauth_direct_btn")
                         ) {
                             Icon(Icons.Filled.CloudDone, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Connecter Google Drive (OAuth2)", fontWeight = FontWeight.Bold)
+                            Text("Connexion OAuth2 Google directe")
                         }
-                        OutlinedTextField(
-                            value = manualTokenInput,
-                            onValueChange = { manualTokenInput = it },
-                            label = { Text("Ou jeton OAuth2 Bearer manuel") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.applyManualOAuthToken(manualTokenInput)
-                                manualTokenInput = ""
-                            },
+                        TextButton(
+                            onClick = viewModel::promptRealAccountConnection,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                         ) {
-                            Text("Appliquer Jeton Bearer")
+                            Text("Ouvrir l'écran de connexion Mode Réel")
                         }
-                    } else {
+                    }
+
+                    if (driveState.isSignedIn && !driveState.hasValidToken) {
+                        OutlinedButton(
+                            onClick = { viewModel.authorizeGoogleDrive(context) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("drive_authorize_btn")
+                        ) {
+                            Icon(Icons.Filled.CloudDone, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Autoriser Google Drive (drive.file)")
+                        }
+                    }
+
+                    if (driveState.hasValidToken) {
+                        OutlinedButton(
+                            onClick = viewModel::verifyLiveGoogleConnection,
+                            enabled = !isVerifyingLive,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("drive_verify_live_btn")
+                        ) {
+                            if (isVerifyingLive) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.VerifiedUser, contentDescription = null)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Vérifier connexion Google en direct")
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -177,6 +295,39 @@ fun CloudSyncScreen(
                         }
                     }
 
+                    TextButton(
+                        onClick = { showManualTokenSection = !showManualTokenSection },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Mode avancé : Jeton OAuth2 Bearer manuel")
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (showManualTokenSection) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null
+                        )
+                    }
+
+                    if (showManualTokenSection) {
+                        OutlinedTextField(
+                            value = manualTokenInput,
+                            onValueChange = { manualTokenInput = it },
+                            label = { Text("Jeton OAuth2 Bearer") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.applyManualOAuthToken(manualTokenInput)
+                                manualTokenInput = ""
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Appliquer Jeton Bearer")
+                        }
+                    }
+
                     if (isSyncing) {
                         LinearProgressIndicator(
                             progress = { syncPercent / 100f },
@@ -188,6 +339,153 @@ fun CloudSyncScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = FontFamily.Monospace
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (savedAccounts.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Comptes Google sauvegardés (SQLite: ${savedAccounts.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CyanPrimary
+                        )
+                        savedAccounts.forEach { acc ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.switchGoogleAccount(acc, context) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = acc.displayName ?: acc.email,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${acc.email} • ${if (acc.isActive) "Actif" else "Enregistré"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (acc.isActive) EmeraldSynced else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.removeSavedGoogleAccount(acc.email) },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Retirer le compte",
+                                            tint = CrimsonError
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sqlite_status_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Storage, contentDescription = null, tint = CyanPrimary)
+                            Text(
+                                text = "Stockage local SQLite (Room)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CyanPrimary
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = viewModel::refreshSqliteDiagnostics,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("sqlite_refresh_btn")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Actualiser diagnostics SQLite")
+                        }
+                    }
+
+                    val diag = sqliteDiag
+                    if (diag != null) {
+                        Text(
+                            text = "${diag.databaseName} • SQLite v${diag.sqliteVersion} • ${diag.journalMode} • Schema v${diag.schemaVersion}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = EmeraldSynced
+                        )
+                        Text(
+                            text = "Taille sur disque: ${formatBytes(diag.databaseSizeBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "Tables: audio_recordings=${diag.recordingsCount} | google_accounts=${diag.googleAccountsCount} | sync_logs=${diag.syncLogsCount} | command_macros=${diag.macrosCount}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = TextSecondary
+                        )
+                    } else {
+                        Text(
+                            text = "Initialisation de la base SQLite...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+
+                    if (syncLogs.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = viewModel::clearSyncLogs,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("sqlite_clear_logs_btn")
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = CrimsonError)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Purger les journaux SQLite (${syncLogs.size})")
                         }
                     }
                 }

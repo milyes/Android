@@ -7,12 +7,15 @@ data class DriveAccountState(
     val isDriveAuthorized: Boolean = false,
     val email: String? = null,
     val displayName: String? = null,
+    val photoUrl: String? = null,
     val accessToken: String? = null,
     val isManualToken: Boolean = false,
     val storageUsedBytes: Long = 0L,
     val storageLimitBytes: Long = 0L,
     val targetFolderId: String? = null,
     val targetFolderPath: String = "gdrive:/Z-CORE/Captures/",
+    val isAuthLoading: Boolean = false,
+    val lastVerifiedAt: Long? = null,
     val authErrorMessage: String? = null
 ) {
     val hasValidToken: Boolean

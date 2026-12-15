@@ -1,8 +1,11 @@
 package com.example.data.repository
 
+import android.content.Context
 import com.example.data.local.AppDatabase
+import com.example.data.local.SqliteDiagnostics
 import com.example.data.model.AudioRecording
 import com.example.data.model.CommandMacro
+import com.example.data.model.GoogleAccountEntity
 import com.example.data.model.SyncLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -17,9 +20,40 @@ class AudioRepository(private val db: AppDatabase) {
     val allRecordings: Flow<List<AudioRecording>> = db.audioRecordingDao().getAllRecordings()
     val allSyncLogs: Flow<List<SyncLog>> = db.syncLogDao().getAllSyncLogs()
     val allMacros: Flow<List<CommandMacro>> = db.commandMacroDao().getAllMacros()
+    val activeGoogleAccount: Flow<GoogleAccountEntity?> = db.googleAccountDao().observeActiveAccount()
+    val allGoogleAccounts: Flow<List<GoogleAccountEntity>> = db.googleAccountDao().observeAllAccounts()
+    val recordingsCount: Flow<Int> = db.audioRecordingDao().observeCount()
+    val syncedRecordingsCount: Flow<Int> = db.audioRecordingDao().observeSyncedCount()
+    val syncLogsCount: Flow<Int> = db.syncLogDao().observeCount()
+    val macrosCount: Flow<Int> = db.commandMacroDao().observeCount()
 
     fun searchRecordings(query: String): Flow<List<AudioRecording>> {
         return db.audioRecordingDao().searchRecordings(query)
+    }
+
+    suspend fun getActiveGoogleAccount(): GoogleAccountEntity? = withContext(Dispatchers.IO) {
+        db.googleAccountDao().getActiveAccount()
+    }
+
+    suspend fun saveOrActivateGoogleAccount(account: GoogleAccountEntity) = withContext(Dispatchers.IO) {
+        db.googleAccountDao().deactivateAllAccounts()
+        db.googleAccountDao().upsertAccount(account.copy(isActive = true, lastLoginAt = System.currentTimeMillis()))
+    }
+
+    suspend fun deactivateGoogleAccounts() = withContext(Dispatchers.IO) {
+        db.googleAccountDao().deactivateAllAccounts()
+    }
+
+    suspend fun removeGoogleAccount(email: String) = withContext(Dispatchers.IO) {
+        db.googleAccountDao().deleteAccount(email)
+    }
+
+    suspend fun clearSyncLogs() = withContext(Dispatchers.IO) {
+        db.syncLogDao().clearAllLogs()
+    }
+
+    suspend fun inspectSqliteDatabase(context: Context): SqliteDiagnostics {
+        return db.inspectSqlite(context)
     }
 
     suspend fun seedInitialDataIfEmpty() = withContext(Dispatchers.IO) {

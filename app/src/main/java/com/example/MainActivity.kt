@@ -9,8 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Folder
@@ -20,23 +23,32 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppStrings
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
+import com.example.ui.components.GoogleAccountModalDialog
 import com.example.ui.screens.AiStudioScreen
+import com.example.ui.screens.AuthWelcomeScreen
 import com.example.ui.screens.CloudSyncScreen
 import com.example.ui.screens.RecorderVaultScreen
 import com.example.ui.screens.RecordingsListScreen
 import com.example.ui.screens.StreamFrScreen
 import com.example.ui.screens.TermuxMacroScreen
 import com.example.ui.theme.AudioSyncHubTheme
+import com.example.ui.theme.CyanPrimary
+import com.example.ui.theme.EmeraldSynced
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,14 +67,29 @@ class MainActivity : ComponentActivity() {
 fun AudioSyncHubRoot(
     viewModel: AudioSyncViewModel = viewModel()
 ) {
-    val currentTab by viewModel.currentTab.collectAsState()
-    val pendingResolution by viewModel.pendingAuthResolution.collectAsState()
-    val lang by viewModel.appLanguage.collectAsState()
+    val context = LocalContext.current
+    val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
+    val pendingResolution by viewModel.pendingAuthResolution.collectAsStateWithLifecycle()
+    val pendingGoogleSignInIntent by viewModel.pendingGoogleSignInIntent.collectAsStateWithLifecycle()
+    val lang by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val isVerifyingLive by viewModel.isVerifyingLive.collectAsStateWithLifecycle()
+    val isLocalOfflineMode by viewModel.isLocalOfflineMode.collectAsStateWithLifecycle()
+    val savedAccounts by viewModel.savedGoogleAccounts.collectAsStateWithLifecycle()
+    val sqliteDiagnostics by viewModel.sqliteDiagnostics.collectAsStateWithLifecycle()
+
+    var showAccountDialog by remember { mutableStateOf(false) }
 
     val driveResolutionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         viewModel.handleDriveAuthorizationIntentResult(result.data)
+    }
+
+    val googleSignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.handleGoogleSignInIntentResult(result.data)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -73,12 +100,54 @@ fun AudioSyncHubRoot(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        viewModel.attemptAutoGoogleSignIn(context)
     }
 
     LaunchedEffect(pendingResolution) {
         val intent = pendingResolution ?: return@LaunchedEffect
         viewModel.consumePendingAuthResolution()
         driveResolutionLauncher.launch(IntentSenderRequest.Builder(intent).build())
+    }
+
+    LaunchedEffect(pendingGoogleSignInIntent) {
+        val intent = pendingGoogleSignInIntent ?: return@LaunchedEffect
+        viewModel.consumePendingGoogleSignInIntent()
+        googleSignInLauncher.launch(intent)
+    }
+
+    if (!authState.isSignedIn && !isLocalOfflineMode) {
+        AuthWelcomeScreen(
+            authState = authState,
+            savedAccounts = savedAccounts,
+            sqliteDiagnostics = sqliteDiagnostics,
+            language = lang,
+            onToggleLanguage = viewModel::toggleLanguage,
+            onSignInGoogleReal = { viewModel.signInWithGoogle(context, alsoAuthorizeDrive = true) },
+            onConnectOAuthDirect = { viewModel.connectWithGoogleOAuthDirect(context) },
+            onSwitchSavedAccount = { account -> viewModel.switchGoogleAccount(account, context) },
+            onRemoveSavedAccount = { email -> viewModel.removeSavedGoogleAccount(email) },
+            onContinueOfflineSqlite = viewModel::enterLocalOfflineMode
+        )
+        return
+    }
+
+    if (showAccountDialog) {
+        GoogleAccountModalDialog(
+            authState = authState,
+            savedAccounts = savedAccounts,
+            sqliteDiagnostics = sqliteDiagnostics,
+            isVerifyingLive = isVerifyingLive,
+            language = lang,
+            onSignInGoogle = { viewModel.signInWithGoogle(context, alsoAuthorizeDrive = true) },
+            onConnectOAuthDirect = { viewModel.connectWithGoogleOAuthDirect(context) },
+            onAuthorizeDrive = { viewModel.authorizeGoogleDrive(context) },
+            onVerifyLive = viewModel::verifyLiveGoogleConnection,
+            onSwitchAccount = { account -> viewModel.switchGoogleAccount(account, context) },
+            onRemoveSavedAccount = { email -> viewModel.removeSavedGoogleAccount(email) },
+            onSignOut = viewModel::signOutGoogleDrive,
+            onOpenSyncTab = { viewModel.setTab(NavigationTab.CLOUD_SYNC) },
+            onDismiss = { showAccountDialog = false }
+        )
     }
 
     val navItems = listOf(
@@ -99,10 +168,50 @@ fun AudioSyncHubRoot(
                     title = {
                         Text(
                             text = stringResource(R.string.app_name),
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     actions = {
+                        TextButton(
+                            onClick = { showAccountDialog = true },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("google_account_topbar_btn")
+                        ) {
+                            if (authState.isSignedIn) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(EmeraldSynced)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = authState.email?.substringBefore("@")?.take(14)
+                                        ?: authState.displayName?.take(14)
+                                        ?: "Google",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = EmeraldSynced,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountCircle,
+                                    contentDescription = if (lang == AppLanguage.FR) "Connexion compte Google" else "Google Sign-In",
+                                    tint = CyanPrimary
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (lang == AppLanguage.FR) "Connexion" else "Sign in",
+                                    maxLines = 1,
+                                    color = CyanPrimary
+                                )
+                            }
+                        }
+
                         TextButton(
                             onClick = viewModel::toggleLanguage,
                             modifier = Modifier
