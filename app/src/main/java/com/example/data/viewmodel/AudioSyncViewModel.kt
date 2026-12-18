@@ -4,8 +4,10 @@ import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,13 +38,18 @@ import com.example.data.shell.MacroExecutionMode
 import com.example.data.shell.MacroExecutionResult
 import com.example.data.shell.TermuxMacroExecutor
 import com.example.service.LocalAudioRecordingService
+import com.example.ui.components.WaveformScrubberUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class NavigationTab {
     RECORDER_VAULT,
@@ -72,8 +79,13 @@ data class GoogleAccountUiState(
 data class PlayerState(
     val playingRecordingId: Long? = null,
     val isPlaying: Boolean = false,
+    val currentPositionMs: Int = 0,
+    val durationMs: Int = 0,
     val currentPositionSeconds: Int = 0,
-    val playbackSpeed: Float = 1.0f
+    val playbackSpeed: Float = 1.0f,
+    val isLooping: Boolean = false,
+    val isRealMediaPlayback: Boolean = false,
+    val playbackError: String? = null
 )
 
 data class RecorderState(
@@ -160,6 +172,16 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     val macros: StateFlow<List<CommandMacro>> = repository.allMacros
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val selectedPlaybackRecordingId = MutableStateFlow<Long?>(null)
+    val selectedPlaybackRecording: StateFlow<AudioRecording?> = combine(
+        recordings,
+        selectedPlaybackRecordingId
+    ) { list, selectedId ->
+        selectedId?.let { id -> list.firstOrNull { it.id == id } }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val detailWaveformSamples = MutableStateFlow<List<Int>>(emptyList())
+
     val playerState = MutableStateFlow(PlayerState())
     val recorderState = MutableStateFlow(RecorderState())
     val selectedQualityProfile = MutableStateFlow(AudioQualityProfile.STUDIO_AAC_HQ)
@@ -178,6 +200,8 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var playbackJob: Job? = null
     private var syncJob: Job? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var loadedMediaRecordingId: Long? = null
 
     init {
         viewModelScope.launch {
@@ -284,29 +308,289 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         LocalAudioRecordingService.cancelRecording(getApplication())
     }
 
+    fun openPlaybackDetail(recording: AudioRecording) {
+        selectedPlaybackRecordingId.value = recording.id
+        viewModelScope.launch {
+            val csvSamples = WaveformScrubberUtils.parseWaveformCsv(recording.waveformData)
+            detailWaveformSamples.value = csvSamples
+            val localFile = File(recording.localPath)
+            val hasRealFile = localFile.exists() && localFile.isFile && localFile.length() > 44L
+            if (hasRealFile) {
+                val wavPeaks = withContext(Dispatchers.IO) {
+                    WaveformScrubberUtils.extractWavPeaks(localFile, barCount = 56)
+                }
+                if (wavPeaks != null && selectedPlaybackRecordingId.value == recording.id) {
+                    detailWaveformSamples.value = wavPeaks
+                }
+            }
+            if (playerState.value.playingRecordingId != recording.id) {
+                releaseMediaPlayer()
+                val fallbackDurationMs = (recording.durationSeconds.coerceAtLeast(1)) * 1000
+                playerState.value = playerState.value.copy(
+                    playingRecordingId = recording.id,
+                    isPlaying = false,
+                    currentPositionMs = 0,
+                    durationMs = fallbackDurationMs,
+                    currentPositionSeconds = 0,
+                    isRealMediaPlayback = hasRealFile,
+                    playbackError = null
+                )
+            }
+        }
+    }
+
+    fun closePlaybackDetail() {
+        selectedPlaybackRecordingId.value = null
+    }
+
     fun togglePlayPause(recording: AudioRecording) {
         val current = playerState.value
-        if (current.playingRecordingId == recording.id && current.isPlaying) {
-            playbackJob?.cancel()
-            playerState.value = current.copy(isPlaying = false)
+        val isSame = current.playingRecordingId == recording.id
+        if (isSame && current.isPlaying) {
+            pausePlayback()
+            return
+        }
+
+        val localFile = File(recording.localPath)
+        val hasRealFile = localFile.exists() && localFile.isFile && localFile.length() > 44L
+        val fallbackDurationMs = (recording.durationSeconds.coerceAtLeast(1)) * 1000
+
+        if (hasRealFile) {
+            startRealMediaPlayback(recording, localFile, fallbackDurationMs, resumeIfSame = isSame)
         } else {
+            startTimelinePlayback(recording, fallbackDurationMs, resumeIfSame = isSame)
+        }
+    }
+
+    private fun pausePlayback() {
+        playbackJob?.cancel()
+        runCatching {
+            if (mediaPlayer?.isPlaying == true) {
+                mediaPlayer?.pause()
+            }
+        }
+        val posMs = runCatching { mediaPlayer?.currentPosition }.getOrNull()
+            ?: playerState.value.currentPositionMs
+        playerState.value = playerState.value.copy(
+            isPlaying = false,
+            currentPositionMs = posMs,
+            currentPositionSeconds = posMs / 1000
+        )
+    }
+
+    private fun startRealMediaPlayback(
+        recording: AudioRecording,
+        file: File,
+        fallbackDurationMs: Int,
+        resumeIfSame: Boolean
+    ) {
+        try {
             playbackJob?.cancel()
-            val startPos = if (current.playingRecordingId == recording.id) current.currentPositionSeconds else 0
-            playerState.value = PlayerState(recording.id, true, startPos, current.playbackSpeed)
-            playbackJob = viewModelScope.launch {
-                val intervalMs = (1000 / playerState.value.playbackSpeed).toLong().coerceAtLeast(250L)
-                while (playerState.value.isPlaying && playerState.value.playingRecordingId == recording.id) {
-                    delay(intervalMs)
-                    val next = playerState.value.currentPositionSeconds + 1
-                    if (next >= recording.durationSeconds) {
-                        playerState.value = playerState.value.copy(isPlaying = false, currentPositionSeconds = recording.durationSeconds)
-                        break
-                    } else {
-                        playerState.value = playerState.value.copy(currentPositionSeconds = next)
+            val player = if (resumeIfSame && mediaPlayer != null && loadedMediaRecordingId == recording.id) {
+                mediaPlayer!!
+            } else {
+                releaseMediaPlayer()
+                MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    prepare()
+                    isLooping = playerState.value.isLooping
+                    setOnCompletionListener {
+                        if (!playerState.value.isLooping) {
+                            playbackJob?.cancel()
+                            val totalMs = runCatching { duration }.getOrDefault(fallbackDurationMs)
+                            playerState.value = playerState.value.copy(
+                                isPlaying = false,
+                                currentPositionMs = 0,
+                                durationMs = totalMs.coerceAtLeast(1000),
+                                currentPositionSeconds = 0
+                            )
+                        }
                     }
+                }.also {
+                    mediaPlayer = it
+                    loadedMediaRecordingId = recording.id
+                }
+            }
+
+            val totalMs = runCatching { player.duration }.getOrDefault(fallbackDurationMs).coerceAtLeast(1000)
+            val resumeTargetMs = if (resumeIfSame) {
+                playerState.value.currentPositionMs.coerceIn(0, totalMs)
+            } else {
+                0
+            }
+            if (abs(player.currentPosition - resumeTargetMs) > 120) {
+                player.seekTo(resumeTargetMs)
+            }
+            applyMediaPlayerSpeed(player, playerState.value.playbackSpeed)
+            player.isLooping = playerState.value.isLooping
+            player.start()
+
+            playerState.value = playerState.value.copy(
+                playingRecordingId = recording.id,
+                isPlaying = true,
+                currentPositionMs = resumeTargetMs,
+                durationMs = totalMs,
+                currentPositionSeconds = resumeTargetMs / 1000,
+                isRealMediaPlayback = true,
+                playbackError = null
+            )
+
+            playbackJob = viewModelScope.launch {
+                while (playerState.value.isPlaying && playerState.value.playingRecordingId == recording.id) {
+                    delay(50L)
+                    val mp = mediaPlayer ?: break
+                    val pos = runCatching { mp.currentPosition }.getOrDefault(playerState.value.currentPositionMs)
+                    val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+                    if (!playing && !playerState.value.isLooping) {
+                        playerState.value = playerState.value.copy(
+                            isPlaying = false,
+                            currentPositionMs = 0,
+                            currentPositionSeconds = 0
+                        )
+                        break
+                    }
+                    playerState.value = playerState.value.copy(
+                        currentPositionMs = pos.coerceIn(0, totalMs),
+                        durationMs = totalMs,
+                        currentPositionSeconds = pos / 1000
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            releaseMediaPlayer()
+            startTimelinePlayback(
+                recording = recording,
+                fallbackDurationMs = fallbackDurationMs,
+                resumeIfSame = resumeIfSame,
+                errorNotice = "Lecture aperçu (codec indisponible: ${e.localizedMessage ?: "erreur"})"
+            )
+        }
+    }
+
+    private fun startTimelinePlayback(
+        recording: AudioRecording,
+        fallbackDurationMs: Int,
+        resumeIfSame: Boolean,
+        errorNotice: String? = null
+    ) {
+        releaseMediaPlayer()
+        playbackJob?.cancel()
+        val totalMs = fallbackDurationMs.coerceAtLeast(1000)
+        val startMs = if (resumeIfSame && playerState.value.currentPositionMs < totalMs) {
+            playerState.value.currentPositionMs.coerceIn(0, totalMs)
+        } else {
+            0
+        }
+        playerState.value = playerState.value.copy(
+            playingRecordingId = recording.id,
+            isPlaying = true,
+            currentPositionMs = startMs,
+            durationMs = totalMs,
+            currentPositionSeconds = startMs / 1000,
+            isRealMediaPlayback = false,
+            playbackError = errorNotice
+        )
+
+        playbackJob = viewModelScope.launch {
+            val tickMs = 80L
+            while (playerState.value.isPlaying && playerState.value.playingRecordingId == recording.id) {
+                delay(tickMs)
+                val stepMs = (tickMs * playerState.value.playbackSpeed).roundToInt().coerceAtLeast(40)
+                val nextMs = playerState.value.currentPositionMs + stepMs
+                if (nextMs >= totalMs) {
+                    if (playerState.value.isLooping) {
+                        playerState.value = playerState.value.copy(
+                            currentPositionMs = 0,
+                            currentPositionSeconds = 0
+                        )
+                    } else {
+                        playerState.value = playerState.value.copy(
+                            isPlaying = false,
+                            currentPositionMs = totalMs,
+                            currentPositionSeconds = totalMs / 1000
+                        )
+                        break
+                    }
+                } else {
+                    playerState.value = playerState.value.copy(
+                        currentPositionMs = nextMs,
+                        currentPositionSeconds = nextMs / 1000
+                    )
                 }
             }
         }
+    }
+
+    fun seekToFraction(recording: AudioRecording, fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val current = playerState.value
+        val totalMs = if (current.playingRecordingId == recording.id && current.durationMs > 0) {
+            current.durationMs
+        } else {
+            recording.durationSeconds.coerceAtLeast(1) * 1000
+        }
+        val targetMs = (clamped * totalMs).roundToInt().coerceIn(0, totalMs)
+
+        if (loadedMediaRecordingId == recording.id) {
+            runCatching { mediaPlayer?.seekTo(targetMs) }
+        }
+        playerState.value = current.copy(
+            playingRecordingId = recording.id,
+            currentPositionMs = targetMs,
+            durationMs = totalMs,
+            currentPositionSeconds = targetMs / 1000
+        )
+    }
+
+    fun seekBySeconds(recording: AudioRecording, deltaSeconds: Int) {
+        val current = playerState.value
+        val totalMs = if (current.playingRecordingId == recording.id && current.durationMs > 0) {
+            current.durationMs
+        } else {
+            recording.durationSeconds.coerceAtLeast(1) * 1000
+        }
+        val baseMs = if (current.playingRecordingId == recording.id) current.currentPositionMs else 0
+        val targetMs = (baseMs + deltaSeconds * 1000).coerceIn(0, totalMs)
+        seekToFraction(recording, targetMs.toFloat() / totalMs.toFloat())
+    }
+
+    fun cyclePlaybackSpeed() {
+        val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val idx = speeds.indexOfFirst { kotlin.math.abs(it - playerState.value.playbackSpeed) < 0.05f }
+        val next = speeds[(idx + 1) % speeds.size]
+        playerState.value = playerState.value.copy(playbackSpeed = next)
+        mediaPlayer?.let { mp ->
+            applyMediaPlayerSpeed(mp, next)
+        }
+    }
+
+    fun togglePlaybackLoop() {
+        val next = !playerState.value.isLooping
+        playerState.value = playerState.value.copy(isLooping = next)
+        runCatching { mediaPlayer?.isLooping = next }
+    }
+
+    private fun applyMediaPlayerSpeed(player: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val wasPlaying = player.isPlaying
+                player.playbackParams = player.playbackParams.setSpeed(speed)
+                if (!wasPlaying && player.isPlaying) {
+                    player.pause()
+                }
+            }
+        }
+    }
+
+    private fun releaseMediaPlayer() {
+        runCatching {
+            mediaPlayer?.stop()
+        }
+        runCatching {
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+        loadedMediaRecordingId = null
     }
 
     fun selectStreamChannel(channel: StreamChannel) {
@@ -782,9 +1066,23 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteRecording(recording: AudioRecording) {
         viewModelScope.launch {
+            if (playerState.value.playingRecordingId == recording.id) {
+                playbackJob?.cancel()
+                releaseMediaPlayer()
+                playerState.value = PlayerState()
+            }
+            if (selectedPlaybackRecordingId.value == recording.id) {
+                selectedPlaybackRecordingId.value = null
+            }
             repository.deleteRecording(recording.id)
             runCatching { File(recording.localPath).delete() }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        playbackJob?.cancel()
+        releaseMediaPlayer()
     }
 
     fun analyzeRecordingWithAi(recording: AudioRecording, customPrompt: String? = null) {
