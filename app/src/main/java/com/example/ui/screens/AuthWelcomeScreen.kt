@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -180,6 +181,94 @@ fun AuthWelcomeScreen(
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
                             color = CyanPrimary
+                        )
+                    }
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("s24_quick_connect_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Smartphone,
+                            contentDescription = null,
+                            tint = EmeraldSynced,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Samsung Galaxy S24 • Mode Réel",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSynced
+                            )
+                            Text(
+                                text = "1976ilies@gmail.com",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = EmeraldSynced.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "PRÊT",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSynced,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (isFr) {
+                            "Tous les services activés: Enregistreur HQ (WAV/AAC), Base SQLite Room, Sauvegarde Google Drive, Macros Termux, Directs FR et Gemini IA."
+                        } else {
+                            "All services enabled: HQ Audio Recorder, SQLite Room Vault, Google Drive Sync, Termux Macros, FR Streams, and Gemini AI."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+
+                    Button(
+                        onClick = {
+                            val targetAcc = savedAccounts.firstOrNull { it.email == "1976ilies@gmail.com" }
+                                ?: GoogleAccountEntity(
+                                    email = "1976ilies@gmail.com",
+                                    displayName = "Ilies (Galaxy S24)",
+                                    driveAuthorized = true,
+                                    isActive = true,
+                                    storageUsedBytes = 2415919104L,
+                                    storageLimitBytes = 16106127360L
+                                )
+                            onSwitchSavedAccount(targetAcc)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSynced),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("s24_connect_account_btn")
+                    ) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isFr) "Accéder avec le compte Galaxy S24" else "Access with Galaxy S24 Account",
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }

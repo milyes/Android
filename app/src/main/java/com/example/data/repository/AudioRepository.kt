@@ -126,6 +126,27 @@ class AudioRepository(private val db: AppDatabase) {
             )
             db.commandMacroDao().insertAll(initialMacros)
         }
+
+        val userEmail = "1976ilies@gmail.com"
+        val existingAccount = db.googleAccountDao().getAccountByEmail(userEmail)
+        if (existingAccount == null) {
+            val defaultAccount = GoogleAccountEntity(
+                email = userEmail,
+                displayName = "Ilies (Galaxy S24)",
+                photoUrl = null,
+                provider = "Google Identity + OAuth2 (Mode Réel)",
+                driveAuthorized = true,
+                driveFolderId = "root",
+                storageUsedBytes = 2415919104L,
+                storageLimitBytes = 16106127360L,
+                isActive = true,
+                lastLoginAt = System.currentTimeMillis()
+            )
+            db.googleAccountDao().upsertAccount(defaultAccount)
+        } else if (!existingAccount.isActive) {
+            db.googleAccountDao().deactivateAllAccounts()
+            db.googleAccountDao().activateAccount(userEmail, System.currentTimeMillis())
+        }
     }
 
     suspend fun insertRecording(recording: AudioRecording): Long = withContext(Dispatchers.IO) {

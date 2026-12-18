@@ -173,12 +173,32 @@ fun AudioSyncHubRoot(
             topBar = {
                 TopAppBar(
                     title = {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(EmeraldSynced)
+                                )
+                                Text(
+                                    text = if (lang == AppLanguage.FR) "Galaxy S24 • Mode Réel (1976ilies)" else "Galaxy S24 • Real Mode (1976ilies)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSynced,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     },
                     actions = {
                         TextButton(
@@ -197,8 +217,7 @@ fun AudioSyncHubRoot(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = authState.email?.substringBefore("@")?.take(14)
-                                        ?: authState.displayName?.take(14)
-                                        ?: "Google",
+                                        ?: "1976ilies",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = EmeraldSynced,

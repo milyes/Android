@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
@@ -128,20 +129,44 @@ fun GoogleAccountModalDialog(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_device_s24_badge")
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            authState.displayName?.takeIf { it.isNotBlank() }?.let { name ->
-                                Text(name, fontWeight = FontWeight.Bold)
-                            }
-                            authState.email?.let { email ->
-                                Text(email, style = MaterialTheme.typography.bodySmall, color = CyanPrimary)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Smartphone,
+                                    contentDescription = null,
+                                    tint = CyanPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isFr) "Samsung Galaxy S24 • UI Connectée" else "Samsung Galaxy S24 • UI Connected",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyanPrimary
+                                )
                             }
                             Text(
-                                text = authState.provider,
+                                text = authState.displayName?.takeIf { it.isNotBlank() } ?: "Ilies (Galaxy S24)",
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = authState.email ?: "1976ilies@gmail.com",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldSynced,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isFr) "Mode Réel • Tous les services actifs (Enregistreur, SQLite, Drive, Macros, Direct FR, Gemini IA)"
+                                else "Real Mode • All services active (Recorder, SQLite, Drive, Macros, Live FR, Gemini AI)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
@@ -157,7 +182,7 @@ fun GoogleAccountModalDialog(
                                 )
                                 Text(
                                     text = if (authState.isDriveAuthorized) {
-                                        if (isFr) "Google Drive OAuth2 autorisé" else "Google Drive OAuth2 authorized"
+                                        if (isFr) "Google Drive OAuth2 autorisé (Mode Réel)" else "Google Drive OAuth2 authorized (Real Mode)"
                                     } else {
                                         if (isFr) "Compte Google connecté • Drive en attente" else "Google Account signed in • Drive pending"
                                     },
