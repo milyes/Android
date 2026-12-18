@@ -132,4 +132,70 @@ class GoogleDriveSyncManagerTest {
             assertTrue(e.isAuthError)
         }
     }
+
+    @Test
+    fun `downloadFile streams exact remote bytes to destination file`() = runBlocking {
+        val remoteBytes = ByteArray(1536) { (it * 3 % 251).toByte() }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(okio.Buffer().write(remoteBytes))
+        )
+
+        val dest = File(tempDir, "downloaded_take.wav")
+        val progressList = mutableListOf<DriveUploadProgress>()
+        val resultFile = syncManager.downloadFile(
+            accessToken = "token_dl",
+            fileId = "remote_id_42",
+            destinationFile = dest,
+            expectedSizeBytes = remoteBytes.size.toLong()
+        ) { progressList.add(it) }
+
+        assertEquals(dest.absolutePath, resultFile.absolutePath)
+        assertArrayEquals(remoteBytes, dest.readBytes())
+        assertTrue(progressList.isNotEmpty())
+        assertEquals(100, progressList.last().percent)
+
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertTrue(req.path!!.contains("/drive/v3/files/remote_id_42"))
+        assertTrue(req.path!!.contains("alt=media"))
+    }
+
+    @Test
+    fun `upsertJsonFile creates or updates backup and downloadJsonFileByName restores it`() = runBlocking {
+        val backupJson = """{"schemaVersion":1,"recordings":[{"fileName":"take1.wav"}],"macros":[]}"""
+
+        // 1. Upsert when file already exists -> PATCH update
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"f_zcore"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"f_backup"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"backup_file_99","name":"zcore_sqlite_backup.json"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"backup_file_99","name":"zcore_sqlite_backup.json","size":"76"}"""))
+
+        val upsertRes = syncManager.upsertJsonFile(
+            accessToken = "token_bak",
+            fileName = "zcore_sqlite_backup.json",
+            jsonContent = backupJson,
+            targetFolderPath = "gdrive:/Z-CORE/Backup/"
+        )
+        assertEquals("backup_file_99", upsertRes.fileId)
+
+        repeat(3) { server.takeRequest() }
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals(backupJson, patchReq.body.readUtf8())
+
+        // 2. Download JSON backup by name
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"f_zcore"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"f_backup"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"backup_file_99","name":"zcore_sqlite_backup.json"}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(backupJson))
+
+        val restored = syncManager.downloadJsonFileByName(
+            accessToken = "token_bak",
+            fileName = "zcore_sqlite_backup.json",
+            targetFolderPath = "gdrive:/Z-CORE/Backup/"
+        )
+        assertEquals(backupJson, restored)
+    }
 }

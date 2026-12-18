@@ -17,6 +17,7 @@ import com.example.data.ai.GeminiChatMessage
 import com.example.data.audio.AudioQualityProfile
 import com.example.data.cloud.DriveAccountState
 import com.example.data.cloud.DriveApiException
+import com.example.data.cloud.DrivePathUtils
 import com.example.data.cloud.DriveRemoteFile
 import com.example.data.cloud.DriveUploadProgress
 import com.example.data.cloud.GoogleDriveAuthManager
@@ -48,6 +49,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -952,6 +955,346 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateRcloneParams(params: RcloneParams) {
         rcloneParams.value = params
+    }
+
+    fun updateDriveRemoteFolder(rawPath: String) {
+        val trimmed = rawPath.trim().ifBlank { "gdrive:/Z-CORE/Captures/" }
+        val normalized = when {
+            trimmed.startsWith("gdrive:/") -> trimmed
+            trimmed.startsWith("/") -> "gdrive:$trimmed"
+            else -> "gdrive:/$trimmed"
+        }.let { if (it.endsWith("/")) it else "$it/" }
+        rcloneParams.value = rcloneParams.value.copy(remotePath = normalized)
+        if (driveAccountState.value.hasValidToken) {
+            viewModelScope.launch { refreshDriveStatusAndFiles(silent = false) }
+        }
+        Toast.makeText(getApplication(), "Dossier Drive: $normalized", Toast.LENGTH_SHORT).show()
+    }
+
+    fun toggleWifiOnlySync(wifiOnly: Boolean) {
+        rcloneParams.value = rcloneParams.value.copy(wifiOnlyConstraint = wifiOnly)
+        GoogleDriveSyncWorker.schedulePeriodicSync(getApplication(), wifiOnly)
+        Toast.makeText(
+            getApplication(),
+            if (wifiOnly) "Sync Google Drive limitée au Wi-Fi" else "Sync Google Drive autorisée sur tout réseau",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    fun downloadRemoteDriveFileToLocal(remoteFile: DriveRemoteFile) {
+        if (isSyncingActive.value) return
+        viewModelScope.launch {
+            val token = resolveAccessToken()
+            if (token.isNullOrBlank()) {
+                Toast.makeText(getApplication(), "Connectez Google Drive pour télécharger ${remoteFile.name}", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            isSyncingActive.value = true
+            syncProgressPercent.value = 0
+            activeSyncCommand.value = "gdrive download ${remoteFile.name}"
+            val cmd = "gdrive download ${remoteFile.name}"
+            try {
+                val recordingsDir = File(getApplication<Application>().filesDir, "recordings").apply { mkdirs() }
+                val safeName = remoteFile.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "drive_${remoteFile.id}" }
+                val destFile = File(recordingsDir, safeName)
+
+                executeWithAuthRetry(token) { activeToken ->
+                    driveSyncManager.downloadFile(
+                        accessToken = activeToken,
+                        fileId = remoteFile.id,
+                        destinationFile = destFile,
+                        expectedSizeBytes = remoteFile.sizeBytes
+                    ) { prog ->
+                        syncProgressPercent.value = prog.percent
+                        uploadProgress.value = prog
+                    }
+                }
+
+                val wavPeaks = withContext(Dispatchers.IO) {
+                    WaveformScrubberUtils.extractWavPeaks(destFile, barCount = 32)
+                }
+                val peaksCsv = wavPeaks?.joinToString(",")
+                val sizeMb = (destFile.length().toFloat() / (1024f * 1024f)).coerceAtLeast(0.01f)
+                val existing = recordings.value.firstOrNull {
+                    it.driveFileId == remoteFile.id ||
+                        it.fileName.equals(remoteFile.name, ignoreCase = true) ||
+                        it.fileName.equals(safeName, ignoreCase = true)
+                }
+                val cloudPath = DrivePathUtils.normalizeCloudFilePath(rcloneParams.value.remotePath, remoteFile.name)
+
+                if (existing != null) {
+                    repository.updateRecording(
+                        existing.copy(
+                            fileSizeMb = sizeMb,
+                            localPath = destFile.absolutePath,
+                            cloudPath = cloudPath,
+                            isSynced = true,
+                            syncStatus = "CLOUD_SYNCED",
+                            driveFileId = remoteFile.id,
+                            driveWebLink = remoteFile.webViewLink ?: existing.driveWebLink,
+                            waveformData = peaksCsv ?: existing.waveformData
+                        )
+                    )
+                } else {
+                    repository.insertRecording(
+                        AudioRecording(
+                            title = remoteFile.name.substringBeforeLast('.').ifBlank { remoteFile.name },
+                            fileName = safeName,
+                            durationSeconds = 60,
+                            fileSizeMb = sizeMb,
+                            localPath = destFile.absolutePath,
+                            cloudPath = cloudPath,
+                            isSynced = true,
+                            syncStatus = "CLOUD_SYNCED",
+                            sourceStream = "Google Drive",
+                            waveformData = peaksCsv ?: "25,55,80,45,70,90,60,35,65,85,50,30",
+                            driveFileId = remoteFile.id,
+                            driveWebLink = remoteFile.webViewLink
+                        )
+                    )
+                }
+
+                repository.logSyncOperation(existing?.id, cmd, "SUCCESS", 100, formatBytes(destFile.length()))
+                refreshSqliteDiagnostics()
+                Toast.makeText(getApplication(), "Téléchargé depuis Google Drive: ${remoteFile.name}", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                repository.logSyncOperation(null, cmd, "FAILED", 0, "0 B", e.message)
+                Toast.makeText(getApplication(), "Échec téléchargement Drive: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                isSyncingActive.value = false
+                uploadProgress.value = null
+                activeSyncCommand.value = ""
+            }
+        }
+    }
+
+    fun backupSqliteVaultToGoogleDrive() {
+        if (isSyncingActive.value) return
+        viewModelScope.launch {
+            val token = resolveAccessToken()
+            if (token.isNullOrBlank()) {
+                Toast.makeText(getApplication(), "Connectez Google Drive pour sauvegarder SQLite.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            isSyncingActive.value = true
+            syncProgressPercent.value = 30
+            val cmd = "gdrive backup sqlite -> gdrive:/Z-CORE/Backup/zcore_sqlite_backup.json"
+            activeSyncCommand.value = cmd
+            try {
+                val payload = JSONObject().apply {
+                    put("schemaVersion", 1)
+                    put("exportedAt", System.currentTimeMillis())
+                    put("accountEmail", driveAccountState.value.email ?: "")
+                    put("remotePath", rcloneParams.value.remotePath)
+                    put("wifiOnlyConstraint", rcloneParams.value.wifiOnlyConstraint)
+                    put("recordings", JSONArray().apply {
+                        recordings.value.forEach { rec ->
+                            put(JSONObject().apply {
+                                put("title", rec.title)
+                                put("fileName", rec.fileName)
+                                put("durationSeconds", rec.durationSeconds)
+                                put("fileSizeMb", rec.fileSizeMb.toDouble())
+                                put("localPath", rec.localPath)
+                                put("cloudPath", rec.cloudPath)
+                                put("isSynced", rec.isSynced)
+                                put("syncStatus", rec.syncStatus)
+                                put("sourceStream", rec.sourceStream)
+                                put("timestamp", rec.timestamp)
+                                put("transcription", rec.transcription)
+                                put("aiSummary", rec.aiSummary)
+                                put("waveformData", rec.waveformData)
+                                put("driveFileId", rec.driveFileId ?: "")
+                                put("driveWebLink", rec.driveWebLink ?: "")
+                            })
+                        }
+                    })
+                    put("macros", JSONArray().apply {
+                        macros.value.forEach { m ->
+                            put(JSONObject().apply {
+                                put("name", m.name)
+                                put("category", m.category)
+                                put("commandText", m.commandText)
+                                put("description", m.description)
+                                put("isFavorite", m.isFavorite)
+                            })
+                        }
+                    })
+                }.toString(2)
+
+                syncProgressPercent.value = 65
+                val res = executeWithAuthRetry(token) { activeToken ->
+                    driveSyncManager.upsertJsonFile(
+                        accessToken = activeToken,
+                        fileName = SQLITE_BACKUP_FILENAME,
+                        jsonContent = payload,
+                        targetFolderPath = SQLITE_BACKUP_FOLDER,
+                        rootFolderId = rcloneParams.value.rootFolderId
+                    )
+                }
+                syncProgressPercent.value = 100
+                repository.logSyncOperation(null, cmd, "SUCCESS", 100, formatBytes(res.sizeBytes))
+                refreshDriveStatusAndFiles(silent = true)
+                Toast.makeText(
+                    getApplication(),
+                    "Vault SQLite sauvegardé sur Google Drive (${recordings.value.size} audio, ${macros.value.size} macros)",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (e: Exception) {
+                repository.logSyncOperation(null, cmd, "FAILED", 0, "0 B", e.message)
+                Toast.makeText(getApplication(), "Échec sauvegarde SQLite Drive: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                isSyncingActive.value = false
+                uploadProgress.value = null
+                activeSyncCommand.value = ""
+            }
+        }
+    }
+
+    fun restoreSqliteVaultFromGoogleDrive() {
+        if (isSyncingActive.value) return
+        viewModelScope.launch {
+            val token = resolveAccessToken()
+            if (token.isNullOrBlank()) {
+                Toast.makeText(getApplication(), "Connectez Google Drive pour restaurer SQLite.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            isSyncingActive.value = true
+            syncProgressPercent.value = 35
+            val cmd = "gdrive restore sqlite <- gdrive:/Z-CORE/Backup/zcore_sqlite_backup.json"
+            activeSyncCommand.value = cmd
+            try {
+                val jsonText = executeWithAuthRetry(token) { activeToken ->
+                    driveSyncManager.downloadJsonFileByName(
+                        accessToken = activeToken,
+                        fileName = SQLITE_BACKUP_FILENAME,
+                        targetFolderPath = SQLITE_BACKUP_FOLDER,
+                        rootFolderId = rcloneParams.value.rootFolderId
+                    )
+                }
+
+                if (jsonText.isNullOrBlank()) {
+                    repository.logSyncOperation(null, cmd, "FAILED", 0, "0 B", "Aucune sauvegarde sur Drive")
+                    Toast.makeText(getApplication(), "Aucune sauvegarde SQLite trouvée dans $SQLITE_BACKUP_FOLDER", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+
+                syncProgressPercent.value = 70
+                val root = JSONObject(jsonText)
+                val restoredRemotePath = root.optString("remotePath").takeIf { it.isNotBlank() }
+                val restoredWifiOnly = root.optBoolean("wifiOnlyConstraint", rcloneParams.value.wifiOnlyConstraint)
+                if (restoredRemotePath != null) {
+                    rcloneParams.value = rcloneParams.value.copy(
+                        remotePath = restoredRemotePath,
+                        wifiOnlyConstraint = restoredWifiOnly
+                    )
+                }
+
+                val existingRecordings = recordings.value
+                var restoredRecs = 0
+                val recArray = root.optJSONArray("recordings") ?: JSONArray()
+                for (i in 0 until recArray.length()) {
+                    val o = recArray.getJSONObject(i)
+                    val fileName = o.optString("fileName")
+                    val cloudPath = o.optString("cloudPath")
+                    if (fileName.isBlank()) continue
+                    val alreadyExists = existingRecordings.any {
+                        it.fileName == fileName && it.cloudPath == cloudPath
+                    }
+                    if (!alreadyExists) {
+                        repository.insertRecording(
+                            AudioRecording(
+                                title = o.optString("title", fileName),
+                                fileName = fileName,
+                                durationSeconds = o.optInt("durationSeconds", 0),
+                                fileSizeMb = o.optDouble("fileSizeMb", 0.0).toFloat(),
+                                localPath = o.optString("localPath", ""),
+                                cloudPath = cloudPath,
+                                isSynced = o.optBoolean("isSynced", false),
+                                syncStatus = o.optString("syncStatus", "CLOUD_SYNCED"),
+                                sourceStream = o.optString("sourceStream", "Google Drive Backup"),
+                                timestamp = o.optLong("timestamp", System.currentTimeMillis()),
+                                transcription = o.optString("transcription", ""),
+                                aiSummary = o.optString("aiSummary", ""),
+                                waveformData = o.optString("waveformData", "20,40,60,80,50,70,90,65,45,30"),
+                                driveFileId = o.optString("driveFileId").takeIf { it.isNotBlank() },
+                                driveWebLink = o.optString("driveWebLink").takeIf { it.isNotBlank() }
+                            )
+                        )
+                        restoredRecs++
+                    }
+                }
+
+                val existingMacros = macros.value
+                var restoredMacros = 0
+                val macroArray = root.optJSONArray("macros") ?: JSONArray()
+                for (i in 0 until macroArray.length()) {
+                    val o = macroArray.getJSONObject(i)
+                    val name = o.optString("name")
+                    val commandText = o.optString("commandText")
+                    if (name.isBlank() || commandText.isBlank()) continue
+                    val alreadyExists = existingMacros.any {
+                        it.name == name && it.commandText == commandText
+                    }
+                    if (!alreadyExists) {
+                        repository.insertMacro(
+                            CommandMacro(
+                                name = name,
+                                category = o.optString("category", "TERMUX"),
+                                commandText = commandText,
+                                description = o.optString("description", "Macro restaurée depuis Google Drive"),
+                                isFavorite = o.optBoolean("isFavorite", false)
+                            )
+                        )
+                        restoredMacros++
+                    }
+                }
+
+                syncProgressPercent.value = 100
+                repository.logSyncOperation(
+                    null,
+                    cmd,
+                    "SUCCESS",
+                    100,
+                    formatBytes(jsonText.toByteArray().size.toLong())
+                )
+                refreshSqliteDiagnostics()
+                Toast.makeText(
+                    getApplication(),
+                    "Restauré depuis Google Drive: $restoredRecs audio(s), $restoredMacros macro(s)",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (e: Exception) {
+                repository.logSyncOperation(null, cmd, "FAILED", 0, "0 B", e.message)
+                Toast.makeText(getApplication(), "Échec restauration SQLite Drive: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                isSyncingActive.value = false
+                uploadProgress.value = null
+                activeSyncCommand.value = ""
+            }
+        }
+    }
+
+    private suspend fun <T> executeWithAuthRetry(
+        initialToken: String,
+        block: suspend (String) -> T
+    ): T {
+        return try {
+            block(initialToken)
+        } catch (e: DriveApiException) {
+            if (e.isAuthError && !driveAuthManager.accountState.value.isManualToken) {
+                val renewed = driveAuthManager.requestDriveAuthorizationSilent(rcloneParams.value.driveScope)
+                if (!renewed.isNullOrBlank()) {
+                    return block(renewed)
+                }
+            }
+            if (e.isAuthError) driveAuthManager.markTokenInvalid(e.message)
+            throw e
+        }
+    }
+
+    companion object {
+        private const val SQLITE_BACKUP_FOLDER = "gdrive:/Z-CORE/Backup/"
+        private const val SQLITE_BACKUP_FILENAME = "zcore_sqlite_backup.json"
     }
 
     fun selectMacroTargetRecording(recordingId: Long?) {

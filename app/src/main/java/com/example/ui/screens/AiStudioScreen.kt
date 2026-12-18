@@ -285,7 +285,7 @@ private fun AudioGeminiStudioPane(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Firebase AI Logic • App Check actif",
+                                text = "Gemini AI • Compte Google Mode Réel",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldSynced
                             )
@@ -438,7 +438,7 @@ private fun AudioGeminiStudioPane(
                 val displayText = when (geminiUiState) {
                     is GeminiAiUiState.Streaming -> geminiUiState.text
                     is GeminiAiUiState.Success -> geminiUiState.text
-                    is GeminiAiUiState.Loading -> "Connexion à Gemini AI (Firebase AI Logic)..."
+                    is GeminiAiUiState.Loading -> "Connexion à Gemini AI en cours..."
                     else -> aiResult ?: selectedRecording?.aiSummary
                         ?: "Appuyez sur 'Analyser avec Gemini AI' pour analyser ce fichier audio."
                 }

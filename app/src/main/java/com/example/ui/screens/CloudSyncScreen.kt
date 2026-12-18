@@ -13,11 +13,15 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
@@ -62,9 +66,11 @@ fun CloudSyncScreen(
     val syncLogs by viewModel.syncLogs.collectAsStateWithLifecycle()
     val isAutoSync by viewModel.isAutoSyncEnabled.collectAsStateWithLifecycle()
     val isAutoLogin by viewModel.isAutoLoginEnabled.collectAsStateWithLifecycle()
+    val rcloneParams by viewModel.rcloneParams.collectAsStateWithLifecycle()
 
     var manualTokenInput by remember { mutableStateOf("") }
     var showManualTokenSection by remember { mutableStateOf(false) }
+    var driveFolderInput by remember(rcloneParams.remotePath) { mutableStateOf(rcloneParams.remotePath) }
 
     LazyColumn(
         modifier = modifier
@@ -101,13 +107,20 @@ fun CloudSyncScreen(
                                 )
                                 Text(
                                     text = if (driveState.isSignedIn) {
-                                        "MODE RÉEL • Compte Google & Drive"
+                                        "GOOGLE DRIVE • MODE RÉEL"
                                     } else {
                                         "MODE LOCAL • Connexion Google"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (driveState.isSignedIn) EmeraldSynced else CyanPrimary
+                                )
+                            }
+                            if (driveState.isSignedIn) {
+                                Text(
+                                    text = "Authentification Google & Stockage Drive (sans Firebase Cloud)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
                                 )
                             }
                             Text(
@@ -297,12 +310,51 @@ fun CloudSyncScreen(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Sync automatique après capture")
                             Switch(checked = isAutoSync, onCheckedChange = viewModel::toggleAutoSync)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Synchroniser uniquement en Wi-Fi")
+                            Switch(
+                                checked = rcloneParams.wifiOnlyConstraint,
+                                onCheckedChange = viewModel::toggleWifiOnlySync,
+                                modifier = Modifier.testTag("drive_wifi_only_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = driveFolderInput,
+                                onValueChange = { driveFolderInput = it },
+                                label = { Text("Dossier cible Google Drive") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drive_folder_input")
+                            )
+                            FilledTonalIconButton(
+                                onClick = { viewModel.updateDriveRemoteFolder(driveFolderInput) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("drive_save_folder_btn")
+                            ) {
+                                Icon(Icons.Filled.Save, contentDescription = "Enregistrer le dossier Drive")
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -510,6 +562,44 @@ fun CloudSyncScreen(
                         )
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = viewModel::backupSqliteVaultToGoogleDrive,
+                            enabled = driveState.hasValidToken && !isSyncing,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("drive_backup_sqlite_btn")
+                        ) {
+                            Icon(Icons.Filled.CloudUpload, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Sauver -> Drive", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::restoreSqliteVaultFromGoogleDrive,
+                            enabled = driveState.hasValidToken && !isSyncing,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("drive_restore_sqlite_btn")
+                        ) {
+                            Icon(Icons.Filled.Restore, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Restaurer", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    if (!driveState.hasValidToken) {
+                        Text(
+                            text = "Connectez Google Drive pour activer la sauvegarde/restauration SQLite.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+
                     if (syncLogs.isNotEmpty()) {
                         OutlinedButton(
                             onClick = viewModel::clearSyncLogs,
@@ -553,6 +643,19 @@ fun CloudSyncScreen(
                                 "${formatBytes(file.sizeBytes)} • ${file.mimeType}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.downloadRemoteDriveFileToLocal(file) },
+                            enabled = !isSyncing,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("download_drive_file_btn_${file.id}")
+                        ) {
+                            Icon(
+                                Icons.Filled.CloudDownload,
+                                contentDescription = "Télécharger vers SQLite local",
+                                tint = CyanPrimary
                             )
                         }
                         file.webViewLink?.let { url ->

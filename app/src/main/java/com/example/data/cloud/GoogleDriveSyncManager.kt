@@ -226,6 +226,175 @@ class GoogleDriveSyncManager(
         )
     }
 
+    suspend fun downloadFile(
+        accessToken: String,
+        fileId: String,
+        destinationFile: File,
+        expectedSizeBytes: Long = 0L,
+        onProgress: ((DriveUploadProgress) -> Unit)? = null
+    ): File = withContext(Dispatchers.IO) {
+        destinationFile.parentFile?.mkdirs()
+        val url = "${normalizedBase}drive/v3/files/$fileId".toHttpUrl().newBuilder()
+            .addQueryParameter("alt", "media")
+            .build()
+
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        val startTime = System.currentTimeMillis()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw DriveApiException(resp.code, resp.body?.string() ?: "HTTP ${resp.code}")
+            }
+            val body = resp.body ?: throw DriveApiException(500, "Corps de réponse vide lors du téléchargement Drive")
+            val totalBytes = body.contentLength().takeIf { it > 0L } ?: expectedSizeBytes.coerceAtLeast(1L)
+            val buf = ByteArray(16 * 1024)
+            var downloaded = 0L
+
+            body.byteStream().use { input ->
+                destinationFile.outputStream().use { output ->
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        downloaded += read
+                        val elapsedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+                        val speed = (downloaded * 1000L) / elapsedMs
+                        val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                        onProgress?.invoke(
+                            DriveUploadProgress(
+                                fileName = destinationFile.name,
+                                bytesUploaded = downloaded,
+                                totalBytes = totalBytes.coerceAtLeast(downloaded),
+                                percent = pct,
+                                bytesPerSecond = speed
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        destinationFile
+    }
+
+    suspend fun upsertJsonFile(
+        accessToken: String,
+        fileName: String,
+        jsonContent: String,
+        targetFolderPath: String,
+        rootFolderId: String? = null
+    ): DriveUploadResult = withContext(Dispatchers.IO) {
+        val folderId = ensureFolderHierarchy(accessToken, targetFolderPath, rootFolderId)
+        val existingId = findFileIdInFolder(accessToken, fileName, folderId)
+
+        if (existingId != null) {
+            val mediaUrl = "${normalizedBase}upload/drive/v3/files/$existingId".toHttpUrl().newBuilder()
+                .addQueryParameter("uploadType", "media")
+                .addQueryParameter("fields", "id,name,size,webViewLink")
+                .build()
+            val updateReq = Request.Builder()
+                .url(mediaUrl)
+                .header("Authorization", "Bearer $accessToken")
+                .patch(jsonContent.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val updated = executeJson(updateReq)
+            return@withContext DriveUploadResult(
+                fileId = updated.optString("id", existingId),
+                name = updated.optString("name", fileName),
+                sizeBytes = updated.optString("size").toLongOrNull() ?: jsonContent.toByteArray().size.toLong(),
+                cloudPath = DrivePathUtils.normalizeCloudFilePath(targetFolderPath, fileName),
+                webViewLink = updated.optString("webViewLink").takeIf { it.isNotBlank() }
+            )
+        }
+
+        val tempFile = File.createTempFile("zcore_backup_", ".json")
+        try {
+            tempFile.writeText(jsonContent, Charsets.UTF_8)
+            val metaJson = JSONObject().apply {
+                put("name", fileName)
+                if (folderId != "root") {
+                    put("parents", JSONArray().put(folderId))
+                }
+            }
+            val initUrl = "${normalizedBase}upload/drive/v3/files".toHttpUrl().newBuilder()
+                .addQueryParameter("uploadType", "resumable")
+                .addQueryParameter("fields", "id,name,size,webViewLink")
+                .build()
+            val bytes = tempFile.length()
+            val initReq = Request.Builder()
+                .url(initUrl)
+                .header("Authorization", "Bearer $accessToken")
+                .header("X-Upload-Content-Type", "application/json")
+                .header("X-Upload-Content-Length", bytes.toString())
+                .post(metaJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val sessionUrl = client.newCall(initReq).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw DriveApiException(resp.code, resp.body?.string() ?: "HTTP ${resp.code}")
+                }
+                resp.header("Location") ?: throw DriveApiException(500, "En-tête Location manquant")
+            }
+            val uploadReq = Request.Builder()
+                .url(sessionUrl)
+                .put(jsonContent.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val created = executeJson(uploadReq)
+            DriveUploadResult(
+                fileId = created.optString("id"),
+                name = created.optString("name", fileName),
+                sizeBytes = created.optString("size").toLongOrNull() ?: bytes,
+                cloudPath = DrivePathUtils.normalizeCloudFilePath(targetFolderPath, fileName),
+                webViewLink = created.optString("webViewLink").takeIf { it.isNotBlank() }
+            )
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    suspend fun downloadJsonFileByName(
+        accessToken: String,
+        fileName: String,
+        targetFolderPath: String,
+        rootFolderId: String? = null
+    ): String? = withContext(Dispatchers.IO) {
+        val folderId = ensureFolderHierarchy(accessToken, targetFolderPath, rootFolderId)
+        val fileId = findFileIdInFolder(accessToken, fileName, folderId) ?: return@withContext null
+        val url = "${normalizedBase}drive/v3/files/$fileId".toHttpUrl().newBuilder()
+            .addQueryParameter("alt", "media")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw DriveApiException(resp.code, resp.body?.string() ?: "HTTP ${resp.code}")
+            }
+            resp.body?.string()
+        }
+    }
+
+    private fun findFileIdInFolder(accessToken: String, fileName: String, parentId: String): String? {
+        val escaped = fileName.replace("'", "\\'")
+        val q = "name = '$escaped' and '$parentId' in parents and trashed = false"
+        val url = "${normalizedBase}drive/v3/files".toHttpUrl().newBuilder()
+            .addQueryParameter("q", q)
+            .addQueryParameter("fields", "files(id,name)")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        val json = executeJson(req)
+        val files = json.optJSONArray("files") ?: return null
+        return if (files.length() > 0) files.getJSONObject(0).optString("id") else null
+    }
+
     suspend fun deleteRemoteFile(accessToken: String, fileId: String) = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("${normalizedBase}drive/v3/files/$fileId")
