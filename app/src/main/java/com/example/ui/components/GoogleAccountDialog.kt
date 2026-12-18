@@ -41,7 +41,9 @@ fun GoogleAccountModalDialog(
     savedAccounts: List<GoogleAccountEntity>,
     sqliteDiagnostics: SqliteDiagnostics?,
     isVerifyingLive: Boolean,
+    isAutoLoginEnabled: Boolean,
     language: AppLanguage,
+    onToggleAutoLogin: (Boolean) -> Unit,
     onSignInGoogle: () -> Unit,
     onConnectOAuthDirect: () -> Unit,
     onAuthorizeDrive: () -> Unit,
@@ -259,6 +261,41 @@ fun GoogleAccountModalDialog(
                             color = TextSecondary
                         )
                     }
+                }
+
+                if (authState.isAutoLoginInProgress) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_autologin_progress"),
+                        color = CyanPrimary
+                    )
+                    Text(
+                        text = authState.autoLoginStatus
+                            ?: if (isFr) "Connexion automatique en cours..." else "Automatic sign-in in progress...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanPrimary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isFr) "Connexion automatique" else "Auto-login at startup",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Switch(
+                        checked = isAutoLoginEnabled,
+                        onCheckedChange = onToggleAutoLogin,
+                        modifier = Modifier.testTag("dialog_autologin_switch")
+                    )
                 }
 
                 Button(

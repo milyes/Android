@@ -61,6 +61,7 @@ fun CloudSyncScreen(
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val syncLogs by viewModel.syncLogs.collectAsStateWithLifecycle()
     val isAutoSync by viewModel.isAutoSyncEnabled.collectAsStateWithLifecycle()
+    val isAutoLogin by viewModel.isAutoLoginEnabled.collectAsStateWithLifecycle()
 
     var manualTokenInput by remember { mutableStateOf("") }
     var showManualTokenSection by remember { mutableStateOf(false) }
@@ -179,9 +180,43 @@ fun CloudSyncScreen(
                         )
                     }
 
+                    if (driveState.isAutoLoginInProgress) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cloud_autologin_progress"),
+                            color = CyanPrimary
+                        )
+                        Text(
+                            text = driveState.autoLoginStatus ?: "Connexion automatique au compte Google...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanPrimary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Connexion automatique au démarrage",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Switch(
+                            checked = isAutoLogin,
+                            onCheckedChange = viewModel::toggleAutoLogin,
+                            modifier = Modifier.testTag("cloud_autologin_switch")
+                        )
+                    }
+
                     Button(
                         onClick = { viewModel.signInWithGoogle(context, alsoAuthorizeDrive = true) },
-                        enabled = !driveState.isAuthLoading,
+                        enabled = !driveState.isAuthLoading && !driveState.isAutoLoginInProgress,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)

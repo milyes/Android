@@ -15,6 +15,8 @@ data class DriveAccountState(
     val targetFolderId: String? = null,
     val targetFolderPath: String = "gdrive:/Z-CORE/Captures/",
     val isAuthLoading: Boolean = false,
+    val isAutoLoginInProgress: Boolean = false,
+    val autoLoginStatus: String? = null,
     val lastVerifiedAt: Long? = null,
     val authErrorMessage: String? = null
 ) {

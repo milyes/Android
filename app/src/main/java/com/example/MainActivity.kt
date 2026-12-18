@@ -77,6 +77,7 @@ fun AudioSyncHubRoot(
     val isLocalOfflineMode by viewModel.isLocalOfflineMode.collectAsStateWithLifecycle()
     val savedAccounts by viewModel.savedGoogleAccounts.collectAsStateWithLifecycle()
     val sqliteDiagnostics by viewModel.sqliteDiagnostics.collectAsStateWithLifecycle()
+    val isAutoLoginEnabled by viewModel.isAutoLoginEnabled.collectAsStateWithLifecycle()
 
     var showAccountDialog by remember { mutableStateOf(false) }
 
@@ -120,8 +121,10 @@ fun AudioSyncHubRoot(
             authState = authState,
             savedAccounts = savedAccounts,
             sqliteDiagnostics = sqliteDiagnostics,
+            isAutoLoginEnabled = isAutoLoginEnabled,
             language = lang,
             onToggleLanguage = viewModel::toggleLanguage,
+            onToggleAutoLogin = viewModel::toggleAutoLogin,
             onSignInGoogleReal = { viewModel.signInWithGoogle(context, alsoAuthorizeDrive = true) },
             onConnectOAuthDirect = { viewModel.connectWithGoogleOAuthDirect(context) },
             onSwitchSavedAccount = { account -> viewModel.switchGoogleAccount(account, context) },
@@ -137,7 +140,9 @@ fun AudioSyncHubRoot(
             savedAccounts = savedAccounts,
             sqliteDiagnostics = sqliteDiagnostics,
             isVerifyingLive = isVerifyingLive,
+            isAutoLoginEnabled = isAutoLoginEnabled,
             language = lang,
+            onToggleAutoLogin = viewModel::toggleAutoLogin,
             onSignInGoogle = { viewModel.signInWithGoogle(context, alsoAuthorizeDrive = true) },
             onConnectOAuthDirect = { viewModel.connectWithGoogleOAuthDirect(context) },
             onAuthorizeDrive = { viewModel.authorizeGoogleDrive(context) },

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,8 +46,10 @@ fun AuthWelcomeScreen(
     authState: GoogleAccountUiState,
     savedAccounts: List<GoogleAccountEntity>,
     sqliteDiagnostics: SqliteDiagnostics?,
+    isAutoLoginEnabled: Boolean,
     language: AppLanguage,
     onToggleLanguage: () -> Unit,
+    onToggleAutoLogin: (Boolean) -> Unit,
     onSignInGoogleReal: () -> Unit,
     onConnectOAuthDirect: () -> Unit,
     onSwitchSavedAccount: (GoogleAccountEntity) -> Unit,
@@ -56,6 +59,7 @@ fun AuthWelcomeScreen(
 ) {
     val isFr = language == AppLanguage.FR
     val scrollState = rememberScrollState()
+    val isBusy = authState.isAuthLoading || authState.isAutoLoginInProgress
 
     Box(
         modifier = modifier
@@ -154,6 +158,33 @@ fun AuthWelcomeScreen(
                 }
             }
 
+            AnimatedVisibility(visible = authState.isAutoLoginInProgress) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CyanPrimary.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auto_login_progress_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = authState.autoLoginStatus
+                                ?: if (isFr) "Connexion automatique au compte Google..." else "Signing in automatically to Google Account...",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CyanPrimary
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = CyanPrimary
+                        )
+                    }
+                }
+            }
+
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -187,13 +218,13 @@ fun AuthWelcomeScreen(
 
                     Button(
                         onClick = onSignInGoogleReal,
-                        enabled = !authState.isAuthLoading,
+                        enabled = !isBusy,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
                             .testTag("welcome_google_signin_btn")
                     ) {
-                        if (authState.isAuthLoading) {
+                        if (isBusy) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
@@ -213,7 +244,7 @@ fun AuthWelcomeScreen(
 
                     OutlinedButton(
                         onClick = onConnectOAuthDirect,
-                        enabled = !authState.isAuthLoading,
+                        enabled = !isBusy,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -224,6 +255,32 @@ fun AuthWelcomeScreen(
                         Text(
                             if (isFr) "Autoriser via Google Drive OAuth2"
                             else "Authorize via Google Drive OAuth2"
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = if (isFr) "Connexion automatique au démarrage" else "Automatic login at startup",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isFr) "Restaure votre compte Google et Drive automatiquement" else "Restores your Google & Drive session automatically",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = isAutoLoginEnabled,
+                            onCheckedChange = onToggleAutoLogin,
+                            modifier = Modifier.testTag("welcome_autologin_switch")
                         )
                     }
                 }

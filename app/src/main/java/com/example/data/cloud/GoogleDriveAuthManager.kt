@@ -86,41 +86,51 @@ class GoogleDriveAuthManager(
     private val _pendingGoogleSignInIntent = MutableStateFlow<Intent?>(null)
     val pendingGoogleSignInIntent: StateFlow<Intent?> = _pendingGoogleSignInIntent.asStateFlow()
 
+    private var hasAttemptedAutoPromptThisSession = false
+
     val autoSyncPreference: Flow<Boolean> = context.driveDataStore.data.map { prefs ->
         prefs[KEY_AUTO_SYNC] ?: true
     }
 
+    val autoLoginPreference: Flow<Boolean> = context.driveDataStore.data.map { prefs ->
+        prefs[KEY_AUTO_LOGIN] ?: true
+    }
+
     init {
         scope.launch {
-            val prefs = context.driveDataStore.data.first()
-            val savedToken = prefs[KEY_ACCESS_TOKEN]
-            val savedEmail = prefs[KEY_EMAIL]
-            val savedName = prefs[KEY_DISPLAY_NAME]
-            val savedPhoto = prefs[KEY_PHOTO_URL]
-            val savedVerifiedAt = prefs[KEY_LAST_VERIFIED_AT]
-            val isManual = prefs[KEY_IS_MANUAL] ?: false
-            val dbAccount = runCatching { repository?.getActiveGoogleAccount() }.getOrNull()
+            restorePersistedSession()
+        }
+    }
 
-            val restoredEmail = dbAccount?.email ?: savedEmail
-            val restoredName = dbAccount?.displayName ?: savedName
-            val restoredPhoto = dbAccount?.photoUrl ?: savedPhoto
+    private suspend fun restorePersistedSession() {
+        val prefs = context.driveDataStore.data.first()
+        val savedToken = prefs[KEY_ACCESS_TOKEN]
+        val savedEmail = prefs[KEY_EMAIL]
+        val savedName = prefs[KEY_DISPLAY_NAME]
+        val savedPhoto = prefs[KEY_PHOTO_URL]
+        val savedVerifiedAt = prefs[KEY_LAST_VERIFIED_AT]
+        val isManual = prefs[KEY_IS_MANUAL] ?: false
+        val dbAccount = runCatching { repository?.getActiveGoogleAccount() }.getOrNull()
 
-            if (!restoredEmail.isNullOrBlank() || !savedToken.isNullOrBlank()) {
-                _accountState.update {
-                    it.copy(
-                        isSignedIn = true,
-                        isDriveAuthorized = !savedToken.isNullOrBlank(),
-                        email = restoredEmail,
-                        displayName = restoredName,
-                        photoUrl = restoredPhoto,
-                        accessToken = savedToken,
-                        isManualToken = isManual,
-                        storageUsedBytes = dbAccount?.storageUsedBytes ?: 0L,
-                        storageLimitBytes = dbAccount?.storageLimitBytes ?: 0L,
-                        targetFolderId = dbAccount?.driveFolderId,
-                        lastVerifiedAt = savedVerifiedAt
-                    )
-                }
+        val restoredEmail = dbAccount?.email ?: savedEmail
+        val restoredName = dbAccount?.displayName ?: savedName
+        val restoredPhoto = dbAccount?.photoUrl ?: savedPhoto
+
+        if (!restoredEmail.isNullOrBlank() || !savedToken.isNullOrBlank()) {
+            _accountState.update {
+                it.copy(
+                    isSignedIn = true,
+                    isDriveAuthorized = !savedToken.isNullOrBlank(),
+                    email = restoredEmail,
+                    displayName = restoredName,
+                    photoUrl = restoredPhoto,
+                    accessToken = savedToken,
+                    isManualToken = isManual,
+                    storageUsedBytes = dbAccount?.storageUsedBytes ?: 0L,
+                    storageLimitBytes = dbAccount?.storageLimitBytes ?: 0L,
+                    targetFolderId = dbAccount?.driveFolderId,
+                    lastVerifiedAt = savedVerifiedAt
+                )
             }
         }
     }
@@ -129,24 +139,153 @@ class GoogleDriveAuthManager(
         context.driveDataStore.edit { it[KEY_AUTO_SYNC] = enabled }
     }
 
+    suspend fun saveAutoLoginPreference(enabled: Boolean) {
+        context.driveDataStore.edit { it[KEY_AUTO_LOGIN] = enabled }
+    }
+
     suspend fun attemptAutoSignIn(
         activityContext: Context,
-        driveScope: String
+        driveScope: String,
+        allowInteractiveOneTapPrompt: Boolean = true
     ): Result<DriveAccountState> {
-        if (_accountState.value.isSignedIn && _accountState.value.hasValidToken) {
-            return Result.success(_accountState.value)
+        val autoLoginEnabled = context.driveDataStore.data.first()[KEY_AUTO_LOGIN] ?: true
+        if (!autoLoginEnabled) {
+            return Result.failure(IllegalStateException("Connexion automatique désactivée"))
         }
-        val activity = activityContext.findActivity()
-            ?: return Result.failure(IllegalStateException("Activité introuvable"))
-        val webClientId = runCatching { context.getString(R.string.google_oauth_web_client_id) }.getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IllegalStateException("Web Client ID Google manquant"))
+
+        _accountState.update {
+            it.copy(
+                isAutoLoginInProgress = true,
+                autoLoginStatus = "Restauration session Google..."
+            )
+        }
 
         return try {
+            // 0. Ensure SQLite / DataStore session has been read
+            if (!_accountState.value.isSignedIn) {
+                restorePersistedSession()
+            }
+
+            // 1. If already signed in from SQLite/DataStore, silently refresh Drive token & verify UserInfo
+            if (_accountState.value.isSignedIn) {
+                val refreshedToken = requestDriveAuthorizationSilent(driveScope)
+                if (!refreshedToken.isNullOrBlank()) {
+                    hydrateGoogleUserInfo(refreshedToken)
+                }
+                _accountState.update {
+                    it.copy(
+                        isAutoLoginInProgress = false,
+                        autoLoginStatus = "Connecté automatiquement (${it.email ?: "Google"})"
+                    )
+                }
+                return Result.success(_accountState.value)
+            }
+
+            val activity = activityContext.findActivity()
+                ?: return finishAutoLoginFailure("Activité introuvable")
+            val webClientId = runCatching { context.getString(R.string.google_oauth_web_client_id) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+
+            // 2. Try Credential Manager silent authorized account (filterByAuthorizedAccounts = true)
+            if (!webClientId.isNullOrBlank()) {
+                _accountState.update { it.copy(autoLoginStatus = "Vérification compte Google autorisé...") }
+                val authorizedMatch = queryGoogleIdCredential(
+                    activity = activity,
+                    webClientId = webClientId,
+                    filterByAuthorizedAccounts = true,
+                    autoSelect = true
+                )
+                if (authorizedMatch != null) {
+                    persistGoogleProfile(
+                        email = authorizedMatch.id,
+                        displayName = authorizedMatch.displayName,
+                        photoUrl = authorizedMatch.profilePictureUri?.toString(),
+                        provider = "Google Identity (Auto)"
+                    )
+                    requestDriveAuthorizationSilent(driveScope)
+                    _accountState.update {
+                        it.copy(
+                            isAutoLoginInProgress = false,
+                            autoLoginStatus = "Connecté automatiquement (${authorizedMatch.id})"
+                        )
+                    }
+                    return Result.success(_accountState.value)
+                }
+            }
+
+            // 3. Try Play Services GoogleSignIn last signed-in + silentSignIn()
+            _accountState.update { it.copy(autoLoginStatus = "Synchronisation Google Play Services...") }
+            val playServicesSilent = tryPlayServicesSilentSignIn(activity, driveScope)
+            if (playServicesSilent != null) {
+                _accountState.update {
+                    it.copy(
+                        isAutoLoginInProgress = false,
+                        autoLoginStatus = "Connecté automatiquement (${playServicesSilent.email ?: "Google"})"
+                    )
+                }
+                return Result.success(playServicesSilent)
+            }
+
+            // 4. First-launch automatic Google One-Tap / Account chooser (once per session)
+            if (allowInteractiveOneTapPrompt && !hasAttemptedAutoPromptThisSession && !webClientId.isNullOrBlank()) {
+                hasAttemptedAutoPromptThisSession = true
+                _accountState.update { it.copy(autoLoginStatus = "Sélection automatique du compte Google...") }
+                val oneTapMatch = queryGoogleIdCredential(
+                    activity = activity,
+                    webClientId = webClientId,
+                    filterByAuthorizedAccounts = false,
+                    autoSelect = true
+                )
+                if (oneTapMatch != null) {
+                    persistGoogleProfile(
+                        email = oneTapMatch.id,
+                        displayName = oneTapMatch.displayName,
+                        photoUrl = oneTapMatch.profilePictureUri?.toString(),
+                        provider = "Google One-Tap Auto"
+                    )
+                    authorizeGoogleDriveInternal(activity, driveScope, throwOnResolution = false)
+                    _accountState.update {
+                        it.copy(
+                            isAutoLoginInProgress = false,
+                            autoLoginStatus = "Connecté (${oneTapMatch.id})"
+                        )
+                    }
+                    return Result.success(_accountState.value)
+                }
+            }
+
+            finishAutoLoginFailure("Aucun compte Google connecté automatiquement")
+        } catch (e: CancellationException) {
+            _accountState.update { it.copy(isAutoLoginInProgress = false, autoLoginStatus = null) }
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "Auto sign-in ended without session: ${e.message}")
+            finishAutoLoginFailure(e.localizedMessage ?: "Aucun compte Google connecté")
+        }
+    }
+
+    private fun finishAutoLoginFailure(reason: String): Result<DriveAccountState> {
+        _accountState.update {
+            it.copy(
+                isAutoLoginInProgress = false,
+                autoLoginStatus = null
+            )
+        }
+        return Result.failure(IllegalStateException(reason))
+    }
+
+    private suspend fun queryGoogleIdCredential(
+        activity: Activity,
+        webClientId: String,
+        filterByAuthorizedAccounts: Boolean,
+        autoSelect: Boolean
+    ): GoogleIdTokenCredential? {
+        return try {
             val option = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(true)
+                .setFilterByAuthorizedAccounts(filterByAuthorizedAccounts)
                 .setServerClientId(webClientId)
-                .setAutoSelectEnabled(true)
+                .setAutoSelectEnabled(autoSelect)
                 .build()
             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
             val result = credentialManager.getCredential(activity, request)
@@ -154,45 +293,63 @@ class GoogleDriveAuthManager(
             if (cred is CustomCredential &&
                 cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
             ) {
-                val googleId = GoogleIdTokenCredential.createFrom(cred.data)
-                persistGoogleProfile(
-                    email = googleId.id,
-                    displayName = googleId.displayName,
-                    photoUrl = googleId.profilePictureUri?.toString(),
-                    provider = "Google Identity (Auto)"
-                )
-                requestDriveAuthorizationSilent(driveScope)
-                Result.success(_accountState.value)
-            } else {
-                tryLastGoogleSignInSilent(activity, driveScope)
-            }
+                GoogleIdTokenCredential.createFrom(cred.data)
+            } else null
         } catch (e: CancellationException) {
             throw e
         } catch (_: NoCredentialException) {
-            tryLastGoogleSignInSilent(activity, driveScope)
+            null
+        } catch (_: GetCredentialCancellationException) {
+            null
         } catch (e: Exception) {
-            Log.d(TAG, "Silent Google sign-in skipped: ${e.message}")
-            tryLastGoogleSignInSilent(activity, driveScope)
+            Log.d(TAG, "GoogleId query (authorized=$filterByAuthorizedAccounts) skipped: ${e.message}")
+            null
         }
     }
 
-    private suspend fun tryLastGoogleSignInSilent(
+    private suspend fun tryPlayServicesSilentSignIn(
         activity: Activity,
         driveScope: String
-    ): Result<DriveAccountState> {
+    ): DriveAccountState? {
         val lastAccount = runCatching { GoogleSignIn.getLastSignedInAccount(activity) }.getOrNull()
-        val email = lastAccount?.email
+        if (lastAccount?.email?.isNotBlank() == true) {
+            persistGoogleProfile(
+                email = lastAccount.email!!,
+                displayName = lastAccount.displayName,
+                photoUrl = lastAccount.photoUrl?.toString(),
+                provider = "Google Play Services (Auto)"
+            )
+            requestDriveAuthorizationSilent(driveScope)
+            return _accountState.value
+        }
+
+        val scopeUri = DrivePathUtils.mapScopeToOAuthUri(driveScope)
+        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail()
+            .requestProfile()
+            .requestScopes(Scope(scopeUri))
+            .build()
+        val silentAccount = runCatching {
+            suspendCancellableCoroutine { cont ->
+                GoogleSignIn.getClient(activity, gso)
+                    .silentSignIn()
+                    .addOnSuccessListener { cont.resume(it) }
+                    .addOnFailureListener { cont.resumeWithException(it) }
+            }
+        }.getOrNull()
+
+        val email = silentAccount?.email
         if (!email.isNullOrBlank()) {
             persistGoogleProfile(
                 email = email,
-                displayName = lastAccount.displayName,
-                photoUrl = lastAccount.photoUrl?.toString(),
-                provider = "Google Play Services"
+                displayName = silentAccount.displayName,
+                photoUrl = silentAccount.photoUrl?.toString(),
+                provider = "Google Play Services (Silent)"
             )
             requestDriveAuthorizationSilent(driveScope)
-            return Result.success(_accountState.value)
+            return _accountState.value
         }
-        return Result.failure(IllegalStateException("Aucun compte Google connecté"))
+        return null
     }
 
     suspend fun signInAndAuthorize(
@@ -250,7 +407,6 @@ class GoogleDriveAuthManager(
                 return Result.success(_accountState.value)
             }
             if (!credentialSuccess) {
-                // Fallback to GoogleSignIn account picker intent
                 return launchGoogleSignInFallback(activity, driveScope, oauthResult.exceptionOrNull())
             }
         }
@@ -434,8 +590,17 @@ class GoogleDriveAuthManager(
             ?: requestDriveAuthorizationSilent(driveScope)
             ?: return Result.failure(IllegalStateException("Jeton OAuth2 requis pour vérification en direct"))
 
-        val info = fetchGoogleUserInfo(token)
-            ?: return Result.failure(IllegalStateException("Impossible de joindre Google UserInfo ou jeton expiré"))
+        var info = fetchGoogleUserInfo(token)
+        if (info == null && !_accountState.value.isManualToken) {
+            // Token may have expired; renew silently and retry once
+            val freshToken = requestDriveAuthorizationSilent(driveScope)
+            if (!freshToken.isNullOrBlank()) {
+                info = fetchGoogleUserInfo(freshToken)
+            }
+        }
+        if (info == null) {
+            return Result.failure(IllegalStateException("Impossible de joindre Google UserInfo ou jeton expiré"))
+        }
 
         val verifiedAt = System.currentTimeMillis()
         val email = info.email ?: _accountState.value.email ?: "google_user"
@@ -549,6 +714,7 @@ class GoogleDriveAuthManager(
     }
 
     suspend fun signOut() {
+        hasAttemptedAutoPromptThisSession = true
         withContext(NonCancellable) {
             runCatching {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
@@ -679,5 +845,6 @@ class GoogleDriveAuthManager(
         private val KEY_LAST_VERIFIED_AT = longPreferencesKey("drive_last_verified_at")
         private val KEY_IS_MANUAL = booleanPreferencesKey("drive_is_manual")
         private val KEY_AUTO_SYNC = booleanPreferencesKey("drive_auto_sync")
+        private val KEY_AUTO_LOGIN = booleanPreferencesKey("google_auto_login")
     }
 }

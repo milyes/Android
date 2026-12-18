@@ -63,6 +63,8 @@ data class GoogleAccountUiState(
     val uid: String = "",
     val provider: String = "Google Identity + OAuth2",
     val isAuthLoading: Boolean = false,
+    val isAutoLoginInProgress: Boolean = false,
+    val autoLoginStatus: String? = null,
     val lastVerifiedAt: Long? = null,
     val authErrorMessage: String? = null
 )
@@ -123,6 +125,8 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
                 uid = drive.targetFolderId ?: (drive.email ?: ""),
                 provider = if (drive.isManualToken) "Google OAuth2 Bearer" else "Google Credential + OAuth2",
                 isAuthLoading = drive.isAuthLoading,
+                isAutoLoginInProgress = drive.isAutoLoginInProgress,
+                autoLoginStatus = drive.autoLoginStatus,
                 lastVerifiedAt = drive.lastVerifiedAt,
                 authErrorMessage = drive.authErrorMessage
             )
@@ -130,6 +134,9 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         .stateIn(viewModelScope, SharingStarted.Eagerly, GoogleAccountUiState())
 
     val isAutoSyncEnabled: StateFlow<Boolean> = driveAuthManager.autoSyncPreference
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val isAutoLoginEnabled: StateFlow<Boolean> = driveAuthManager.autoLoginPreference
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val appLanguage = MutableStateFlow(AppLanguage.FR)
@@ -332,6 +339,12 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun toggleAutoLogin(enabled: Boolean) {
+        viewModelScope.launch {
+            driveAuthManager.saveAutoLoginPreference(enabled)
+        }
+    }
+
     fun enterLocalOfflineMode() {
         isLocalOfflineMode.value = true
     }
@@ -513,19 +526,23 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         val token = resolveAccessToken() ?: return false
         isLoadingRemoteFiles.value = true
         return try {
-            val params = rcloneParams.value
-            val check = driveSyncManager.verifyConnectionAndQuota(token, params.remotePath, params.rootFolderId)
-            driveAuthManager.updateFromDriveAbout(
-                email = check.userEmail,
-                displayName = check.userDisplayName,
-                usedBytes = check.storageUsedBytes,
-                limitBytes = check.storageLimitBytes,
-                folderId = check.targetFolderId,
-                folderPath = params.remotePath
-            )
-            remoteDriveFiles.value = driveSyncManager.listRemoteFilesInFolder(token, check.targetFolderId)
+            executeDriveStatusAndFilesRefresh(token)
             true
         } catch (e: DriveApiException) {
+            if (e.isAuthError && !driveAuthManager.accountState.value.isManualToken) {
+                val renewed = driveAuthManager.requestDriveAuthorizationSilent(rcloneParams.value.driveScope)
+                if (!renewed.isNullOrBlank()) {
+                    return try {
+                        executeDriveStatusAndFilesRefresh(renewed)
+                        true
+                    } catch (retryErr: DriveApiException) {
+                        if (retryErr.isAuthError) driveAuthManager.markTokenInvalid(retryErr.message)
+                        false
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            }
             if (e.isAuthError) driveAuthManager.markTokenInvalid(e.message)
             false
         } catch (_: Exception) {
@@ -533,6 +550,20 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         } finally {
             isLoadingRemoteFiles.value = false
         }
+    }
+
+    private suspend fun executeDriveStatusAndFilesRefresh(token: String) {
+        val params = rcloneParams.value
+        val check = driveSyncManager.verifyConnectionAndQuota(token, params.remotePath, params.rootFolderId)
+        driveAuthManager.updateFromDriveAbout(
+            email = check.userEmail,
+            displayName = check.userDisplayName,
+            usedBytes = check.storageUsedBytes,
+            limitBytes = check.storageLimitBytes,
+            folderId = check.targetFolderId,
+            folderPath = params.remotePath
+        )
+        remoteDriveFiles.value = driveSyncManager.listRemoteFilesInFolder(token, check.targetFolderId)
     }
 
     fun refreshRemoteFiles() {
