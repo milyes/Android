@@ -1,0 +1,760 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IA22 — BIN_LANCER.HTML</title>
+    <style>
+      * { box-sizing: border-box; }
+      :root {
+        --bg: #080b0f;
+        --panel: #0d1117;
+        --panel-head: #10151d;
+        --field: #090c11;
+        --input: #12161e;
+        --border: #1e293b;
+        --border-strong: #334155;
+        --text: #e6edf5;
+        --muted: #94a3b8;
+        --cyan: #00d2ff;
+        --emerald: #34d399;
+        --amber: #fbbf24;
+        --danger: #ff4d6d;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .mono {
+        font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+      header {
+        border-bottom: 1px solid var(--border);
+        background: #0b0f15;
+      }
+      .header-inner {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 12px 20px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: var(--cyan);
+        white-space: nowrap;
+      }
+      .meta-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .meta-links a {
+        color: var(--muted);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .meta-links a:hover {
+        color: var(--cyan);
+      }
+      main {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .notice {
+        border: 1px solid rgba(251, 191, 36, 0.35);
+        background: rgba(69, 26, 3, 0.25);
+        border-radius: 8px;
+        padding: 12px 16px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 13px;
+        color: #fde68a;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        gap: 16px;
+        align-items: stretch;
+        width: 100%;
+      }
+      .grid > *, .right-col {
+        min-width: 0;
+      }
+      .right-col {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      @media (max-width: 900px) {
+        .grid { grid-template-columns: minmax(0, 1fr); }
+      }
+      .panel {
+        min-width: 0;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        border-radius: 8px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .panel-head {
+        background: var(--panel-head);
+        border-bottom: 1px solid var(--border);
+        padding: 10px 16px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .panel-head h2 {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--text);
+        white-space: nowrap;
+      }
+      .panel-sub {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .panel-body {
+        min-width: 0;
+        background: var(--field);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        flex: 1;
+      }
+      @media (max-width: 600px) {
+        main { padding: 14px; }
+        .header-inner { padding: 12px 14px; }
+        .panel-body { padding: 12px; }
+        .panel-head { padding: 10px 12px; }
+        .panel-head h2, .panel-sub { white-space: normal; }
+        button, .btn-link { white-space: normal; text-align: center; }
+        .footer { padding: 0 14px 20px; }
+      }
+      label {
+        display: block;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        margin-bottom: 6px;
+      }
+      input[type="text"], textarea, select {
+        width: 100%;
+        background: var(--input);
+        color: var(--text);
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        padding: 10px 12px;
+        font-size: 13px;
+        outline: none;
+      }
+      input[type="text"]:focus, textarea:focus, select:focus {
+        border-color: var(--cyan);
+        box-shadow: 0 0 0 2px rgba(0, 210, 255, 0.22);
+      }
+      textarea {
+        min-height: 140px;
+        resize: vertical;
+        line-height: 1.5;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .row-between {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .slots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      button, .btn-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 38px;
+        padding: 8px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--input);
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+      }
+      button:hover:not(:disabled), .btn-link:hover {
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      button.primary {
+        border-color: rgba(0, 210, 255, 0.7);
+        background: #101923;
+        color: var(--cyan);
+      }
+      button.primary:hover:not(:disabled) {
+        background: rgba(0, 210, 255, 0.14);
+      }
+      button.emerald {
+        border-color: rgba(52, 211, 153, 0.55);
+        background: rgba(6, 78, 59, 0.25);
+        color: var(--emerald);
+      }
+      button.danger:hover:not(:disabled) {
+        border-color: rgba(255, 77, 109, 0.65);
+        color: var(--danger);
+      }
+      .bin-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 220px;
+        overflow-y: auto;
+      }
+      .bin-item {
+        min-width: 0;
+        border: 1px solid var(--border);
+        background: var(--input);
+        border-radius: 6px;
+        padding: 10px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .bin-item-info {
+        min-width: 0;
+        flex: 1;
+      }
+      .bin-item-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bin-item-preview {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-top: 2px;
+      }
+      .output {
+        border: 1px solid var(--border);
+        background: #06090d;
+        border-radius: 6px;
+        padding: 12px;
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--text);
+        white-space: pre-wrap;
+        word-break: break-word;
+        min-height: 110px;
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      .log {
+        margin: 0;
+        border: 1px solid var(--border);
+        background: #06090d;
+        border-radius: 6px;
+        padding: 12px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--muted);
+        max-height: 180px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .check-inline {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: #cbd5e1;
+        text-transform: none;
+        letter-spacing: normal;
+        margin: 0;
+        cursor: pointer;
+        user-select: none;
+      }
+      .check-inline input {
+        width: auto;
+        accent-color: var(--cyan);
+      }
+      .err {
+        color: var(--danger);
+      }
+      .ok {
+        color: var(--emerald);
+      }
+      .footer {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 20px 24px;
+        font-size: 11px;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <h1 class="mono">IA22 — BIN_LANCER.HTML</h1>
+        <nav class="meta-links mono" aria-label="Liens IA22">
+          <a href="/">← Console Audio</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://orcid.org/0009-0007-7571-3178" target="_blank" rel="noreferrer">ORCID 0009-0007-7571-3178</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://github.com/milyes/repo" target="_blank" rel="noreferrer">milyes/repo</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <div class="notice" role="note">
+        <span>0 AUTO · 1 clic = 1 action. Aucun prompt n’est exécuté ou envoyé sans action manuelle explicite.</span>
+        <span class="mono ok">MODE LOCAL AUTONOME</span>
+      </div>
+
+      <div class="grid">
+        <section class="panel" aria-label="Éditeur de prompt BIN_LANCER">
+          <div class="panel-head">
+            <h2>Lanceur de Prompt</h2>
+            <span class="panel-sub mono">0 AUTO · Autonome HTML</span>
+          </div>
+          <div class="panel-body">
+            <div>
+              <label class="mono" for="slotLabel">Nom du bloc prompt (bin)</label>
+              <input type="text" id="slotLabel" class="mono" placeholder="Ex. : Audit audio terrain V7" />
+            </div>
+
+            <div>
+              <label class="mono">Préréglages IA22</label>
+              <div class="slots" id="presetBar"></div>
+            </div>
+
+            <div>
+              <label class="mono" for="promptInput">Contenu du prompt</label>
+              <textarea id="promptInput" class="mono" placeholder="Saisis ton prompt IA22 ici...">Résume fidèlement la capture audio sélectionnée en points clairs et indique uniquement les actions concrètes à entreprendre.</textarea>
+            </div>
+
+            <div class="row-between">
+              <label class="check-inline">
+                <input type="checkbox" id="repoContextCheck" checked />
+                <span>Inclure contexte dépôt milyes/repo</span>
+              </label>
+              <span class="panel-sub mono" id="charCount">0 caractères</span>
+            </div>
+
+            <div class="row">
+              <button type="button" class="primary mono" id="btnRunApi">Exécuter IA (/api/ai/ask)</button>
+              <button type="button" class="emerald mono" id="btnCopyPrompt">Copier prompt</button>
+              <button type="button" class="mono" id="btnSaveBin">Enregistrer dans le bin</button>
+              <button type="button" class="mono" id="btnExportSh">Exporter .sh Termux</button>
+              <button type="button" class="mono" id="btnExportJson">Exporter JSON</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="right-col">
+          <section class="panel" aria-label="Réponse et résultat manuel">
+            <div class="panel-head">
+              <h2>Sortie IA / Aperçu</h2>
+              <button type="button" class="mono" id="btnCopyOutput" style="min-height:28px; padding:4px 10px;">Copier sortie</button>
+            </div>
+            <div class="panel-body">
+              <div class="output mono" id="outputBox">En attente d’une action manuelle.</div>
+            </div>
+          </section>
+
+          <section class="panel" aria-label="Bibliothèque locale BIN">
+            <div class="panel-head">
+              <h2>Bins Locaux (navigateur)</h2>
+              <span class="panel-sub mono" id="binCount">0 bloc</span>
+            </div>
+            <div class="panel-body">
+              <ul class="bin-list" id="binList"></ul>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <section class="panel" aria-label="Journal d’exécution local">
+        <div class="panel-head">
+          <h2>Journal Console</h2>
+          <button type="button" class="mono" id="btnClearLog" style="min-height:28px; padding:4px 10px;">Réinitialiser</button>
+        </div>
+        <div class="panel-body">
+          <pre class="log mono" id="logBox"></pre>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer mono">
+      <span>Auteur : Zoubirou Mohammed Ilyes</span>
+      <span>IA22 BIN_LANCER · Stockage localStorage uniquement</span>
+    </footer>
+
+    <script id="ia22-bin-config" type="application/json">{"title":"IA22 — BIN_LANCER.HTML","initialPrompt":"Résume fidèlement la capture audio sélectionnée en points clairs et indique uniquement les actions concrètes à entreprendre.","includeRepoContext":true,"author":"Zoubirou Mohammed Ilyes","orcid":"0009-0007-7571-3178","repoUrl":"https://github.com/milyes/repo","apiEndpoint":"/api/ai/ask","slots":[{"id":"slot-audio-resume","label":"Résumer capture audio","category":"audio","prompt":"Résume fidèlement la capture audio sélectionnée en points clairs et indique uniquement les actions concrètes à entreprendre."},{"id":"slot-ocr-clean","label":"Extraire texte image (OCR)","category":"ocr","prompt":"Extrais fidèlement tout le texte lisible de l’image ligne par ligne en texte brut, sans commentaire ni balise Markdown."},{"id":"slot-repo-audit","label":"Audit dépôt milyes/repo","category":"repo","prompt":"Analyse l’articulation entre IA22 RECO V7 (audio manuel), Mode HTML Direct (tu.html) et IA22 Video Launcher dans milyes/repo et propose une check-list de vérification manuelle."},{"id":"slot-termux-cmd","label":"Script Termux manuel","category":"termux","prompt":"Génère un script Bash compatible Termux Android avec exécution strictement manuelle (confirmation avant action) et journal horodaté local."}]}</script>
+    <script>
+      (function () {
+        "use strict";
+        var STORAGE_KEY = "ia22_bin_lancer_slots_v1";
+        var cfgEl = document.getElementById("ia22-bin-config");
+        var cfg = JSON.parse(cfgEl.textContent || "{}");
+
+        var slotLabelEl = document.getElementById("slotLabel");
+        var promptInputEl = document.getElementById("promptInput");
+        var repoCheckEl = document.getElementById("repoContextCheck");
+        var charCountEl = document.getElementById("charCount");
+        var presetBarEl = document.getElementById("presetBar");
+        var binListEl = document.getElementById("binList");
+        var binCountEl = document.getElementById("binCount");
+        var outputBoxEl = document.getElementById("outputBox");
+        var logBoxEl = document.getElementById("logBox");
+        var btnRunApi = document.getElementById("btnRunApi");
+
+        function nowTime() {
+          var d = new Date();
+          var p = function (n) { return String(n).padStart(2, "0"); };
+          return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+        }
+
+        function appendLog(msg) {
+          var line = "[" + nowTime() + "] > " + msg;
+          logBoxEl.textContent = logBoxEl.textContent ? logBoxEl.textContent + "\n" + line : line;
+          logBoxEl.scrollTop = logBoxEl.scrollHeight;
+        }
+
+        function updateCharCount() {
+          var len = promptInputEl.value.length;
+          charCountEl.textContent = len + " caractère" + (len > 1 ? "s" : "");
+        }
+
+        function loadBins() {
+          try {
+            var raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) return [];
+            var parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : [];
+          } catch (_e) {
+            return [];
+          }
+        }
+
+        function saveBins(items) {
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+          } catch (_e) {
+            appendLog("Stockage local indisponible.");
+          }
+        }
+
+        function renderPresets() {
+          presetBarEl.innerHTML = "";
+          var slots = Array.isArray(cfg.slots) ? cfg.slots : [];
+          slots.forEach(function (slot) {
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "mono";
+            btn.textContent = slot.label;
+            btn.addEventListener("click", function () {
+              slotLabelEl.value = slot.label;
+              promptInputEl.value = slot.prompt;
+              updateCharCount();
+              appendLog("Préréglage chargé : " + slot.label);
+            });
+            presetBarEl.appendChild(btn);
+          });
+        }
+
+        function renderBins() {
+          var bins = loadBins();
+          binCountEl.textContent = bins.length + " bloc" + (bins.length > 1 ? "s" : "");
+          binListEl.innerHTML = "";
+
+          if (bins.length === 0) {
+            var empty = document.createElement("li");
+            empty.className = "mono";
+            empty.style.fontSize = "12px";
+            empty.style.color = "#94a3b8";
+            empty.textContent = "Aucun bloc enregistré localement. Clique sur « Enregistrer dans le bin ».";
+            binListEl.appendChild(empty);
+            return;
+          }
+
+          bins.forEach(function (item) {
+            var li = document.createElement("li");
+            li.className = "bin-item";
+
+            var info = document.createElement("div");
+            info.className = "bin-item-info";
+
+            var title = document.createElement("div");
+            title.className = "bin-item-title mono";
+            title.textContent = item.label;
+
+            var preview = document.createElement("div");
+            preview.className = "bin-item-preview mono";
+            preview.textContent = item.prompt;
+
+            info.appendChild(title);
+            info.appendChild(preview);
+
+            var actions = document.createElement("div");
+            actions.className = "row";
+            actions.style.flexWrap = "nowrap";
+
+            var loadBtn = document.createElement("button");
+            loadBtn.type = "button";
+            loadBtn.className = "mono";
+            loadBtn.style.minHeight = "30px";
+            loadBtn.style.padding = "4px 10px";
+            loadBtn.textContent = "Charger";
+            loadBtn.addEventListener("click", function () {
+              slotLabelEl.value = item.label;
+              promptInputEl.value = item.prompt;
+              updateCharCount();
+              appendLog("Bloc chargé : " + item.label);
+            });
+
+            var delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "mono danger";
+            delBtn.style.minHeight = "30px";
+            delBtn.style.padding = "4px 10px";
+            delBtn.textContent = "Suppr";
+            delBtn.addEventListener("click", function () {
+              var next = loadBins().filter(function (b) { return b.id !== item.id; });
+              saveBins(next);
+              renderBins();
+              appendLog("Bloc supprimé : " + item.label);
+            });
+
+            actions.appendChild(loadBtn);
+            actions.appendChild(delBtn);
+
+            li.appendChild(info);
+            li.appendChild(actions);
+            binListEl.appendChild(li);
+          });
+        }
+
+        function downloadTextFile(filename, content, mime) {
+          var blob = new Blob([content], { type: mime });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }
+
+        function copyText(text, successMsg) {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(
+              function () { appendLog(successMsg); },
+              function () { appendLog("Copie impossible : sélectionnez le texte manuellement."); }
+            );
+          } else {
+            appendLog("Presse-papiers indisponible dans ce navigateur.");
+          }
+        }
+
+        document.getElementById("btnCopyPrompt").addEventListener("click", function () {
+          var text = promptInputEl.value.trim();
+          if (!text) {
+            appendLog("Prompt vide : rien à copier.");
+            return;
+          }
+          copyText(text, "Prompt copié dans le presse-papiers.");
+        });
+
+        document.getElementById("btnCopyOutput").addEventListener("click", function () {
+          var text = outputBoxEl.textContent || "";
+          if (!text.trim()) return;
+          copyText(text, "Sortie copiée dans le presse-papiers.");
+        });
+
+        document.getElementById("btnSaveBin").addEventListener("click", function () {
+          var text = promptInputEl.value.trim();
+          if (!text) {
+            appendLog("Saisis un prompt avant de l’enregistrer.");
+            return;
+          }
+          var label = (slotLabelEl.value || "").trim() || ("Prompt " + nowTime());
+          var bins = loadBins();
+          bins.unshift({
+            id: "bin-" + Date.now(),
+            label: label,
+            prompt: text,
+            createdAt: new Date().toISOString()
+          });
+          saveBins(bins);
+          renderBins();
+          appendLog("Bloc enregistré localement : " + label);
+        });
+
+        document.getElementById("btnExportSh").addEventListener("click", function () {
+          var text = promptInputEl.value.trim();
+          if (!text) {
+            appendLog("Prompt vide : export .sh annulé.");
+            return;
+          }
+          var label = (slotLabelEl.value || "prompt").replace(/'/g, "'\\''");
+          var escaped = text.replace(/'/g, "'\\''");
+          var script = [
+            "#!/data/data/com.termux/files/usr/bin/bash",
+            "set -eu",
+            "# IA22 BIN_LANCER — Exécution manuelle (0 auto)",
+            "LABEL='" + label + "'",
+            "PROMPT='" + escaped + "'",
+            "echo \"[IA22 BIN_LANCER] Prompt prêt : $LABEL\"",
+            "printf '%s\\n' \"$PROMPT\""
+          ].join("\n") + "\n";
+          downloadTextFile("ia22_bin_lancer.sh", script, "text/x-shellscript;charset=utf-8");
+          appendLog("Script Termux exporté : ia22_bin_lancer.sh");
+        });
+
+        document.getElementById("btnExportJson").addEventListener("click", function () {
+          var payload = {
+            name: "IA22 BIN_LANCER",
+            orcid: cfg.orcid || "0009-0007-7571-3178",
+            repo: cfg.repoUrl || "https://github.com/milyes/repo",
+            activeLabel: (slotLabelEl.value || "").trim(),
+            activePrompt: promptInputEl.value,
+            savedBins: loadBins()
+          };
+          downloadTextFile(
+            "bin_lancer_config.json",
+            JSON.stringify(payload, null, 2),
+            "application/json;charset=utf-8"
+          );
+          appendLog("Configuration JSON exportée : bin_lancer_config.json");
+        });
+
+        btnRunApi.addEventListener("click", function () {
+          var text = promptInputEl.value.trim();
+          if (!text) {
+            outputBoxEl.className = "output mono err";
+            outputBoxEl.textContent = "Veuillez saisir un prompt avant de lancer l’exécution IA.";
+            appendLog("Validation : prompt vide.");
+            return;
+          }
+          if (location.protocol === "file:") {
+            outputBoxEl.className = "output mono err";
+            outputBoxEl.textContent = "Mode hors-ligne (file://) : /api/ai/ask nécessite le serveur IA22. Utilise « Copier prompt » ou « Exporter .sh Termux ».";
+            appendLog("Exécution API ignorée (fichier ouvert hors serveur).");
+            return;
+          }
+          btnRunApi.disabled = true;
+          outputBoxEl.className = "output mono";
+          outputBoxEl.textContent = "Requête manuelle en cours vers " + (cfg.apiEndpoint || "/api/ai/ask") + "...";
+          appendLog("Envoi manuel vers " + (cfg.apiEndpoint || "/api/ai/ask") + "...");
+
+          fetch(cfg.apiEndpoint || "/api/ai/ask", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt: text,
+              includeRepoContext: Boolean(repoCheckEl.checked)
+            })
+          })
+            .then(function (res) {
+              return res.json().then(function (data) {
+                return { ok: res.ok, status: res.status, data: data };
+              });
+            })
+            .then(function (result) {
+              if (!result.ok || !result.data || !result.data.answer) {
+                throw new Error((result.data && result.data.error) || ("Erreur HTTP " + result.status));
+              }
+              outputBoxEl.className = "output mono";
+              outputBoxEl.textContent = result.data.answer;
+              appendLog("Réponse reçue (" + (result.data.model || "gemini") + ").");
+            })
+            .catch(function (err) {
+              outputBoxEl.className = "output mono err";
+              outputBoxEl.textContent = "Erreur : " + (err && err.message ? err.message : String(err));
+              appendLog("ERREUR exécution IA : " + (err && err.message ? err.message : String(err)));
+            })
+            .finally(function () {
+              btnRunApi.disabled = false;
+            });
+        });
+
+        document.getElementById("btnClearLog").addEventListener("click", function () {
+          logBoxEl.textContent = "";
+          appendLog("Journal réinitialisé.");
+        });
+
+        promptInputEl.addEventListener("input", updateCharCount);
+
+        renderPresets();
+        renderBins();
+        updateCharCount();
+        appendLog("0 AUTO. 1 clic = 1 action.");
+        appendLog("BIN_LANCER.HTML prêt — aucun envoi réseau sans clic.");
+      })();
+    </script>
+  </body>
+</html>
