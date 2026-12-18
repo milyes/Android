@@ -3,8 +3,11 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Security
@@ -16,19 +19,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.ai.Ai23nStudioViewModel
+import com.example.data.ai.GeminiAiUiState
+import com.example.data.ai.GeminiChatMessage
 import com.example.data.model.AudioRecording
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
 import com.example.ui.components.Ai23nForensicSection
 import com.example.ui.components.Ai23nWebViewDialog
 import com.example.ui.components.Ia22VisionSection
+import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.CyanPrimary
+import com.example.ui.theme.EmeraldSynced
+import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextSecondary
 
 enum class AiStudioSubMode {
@@ -55,12 +66,15 @@ fun AiStudioScreen(
     var activeMode by remember { mutableStateOf(AiStudioSubMode.AUDIO_GEMINI) }
     var activeHtml5Module by remember { mutableStateOf<ActiveHtml5Module?>(null) }
 
-    val recordings by viewModel.recordings.collectAsState()
-    val isAnalyzing by viewModel.isAiAnalyzing.collectAsState()
-    val aiResult by viewModel.aiAnalysisResult.collectAsState()
+    val recordings by viewModel.recordings.collectAsStateWithLifecycle()
+    val isAnalyzing by viewModel.isAiAnalyzing.collectAsStateWithLifecycle()
+    val aiResult by viewModel.aiAnalysisResult.collectAsStateWithLifecycle()
+    val geminiUiState by viewModel.geminiUiState.collectAsStateWithLifecycle()
+    val geminiChatState by viewModel.geminiChatState.collectAsStateWithLifecycle()
+    val geminiChatMessages by viewModel.geminiChatMessages.collectAsStateWithLifecycle()
 
-    val visionState by ai23nViewModel.visionState.collectAsState()
-    val forensicState by ai23nViewModel.forensicState.collectAsState()
+    val visionState by ai23nViewModel.visionState.collectAsStateWithLifecycle()
+    val forensicState by ai23nViewModel.forensicState.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier
@@ -107,9 +121,16 @@ fun AiStudioScreen(
                     recordings = recordings,
                     isAnalyzing = isAnalyzing,
                     aiResult = aiResult,
+                    geminiUiState = geminiUiState,
+                    geminiChatState = geminiChatState,
+                    chatMessages = geminiChatMessages,
                     onAnalyze = { recording, prompt ->
                         viewModel.analyzeRecordingWithAi(recording, prompt)
                     },
+                    onSendChat = { msg, rec ->
+                        viewModel.sendGeminiChatMessage(msg, rec)
+                    },
+                    onClearChat = viewModel::clearGeminiChat,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -210,171 +231,225 @@ private fun AudioGeminiStudioPane(
     recordings: List<AudioRecording>,
     isAnalyzing: Boolean,
     aiResult: String?,
+    geminiUiState: GeminiAiUiState,
+    geminiChatState: GeminiAiUiState,
+    chatMessages: List<GeminiChatMessage>,
     onAnalyze: (AudioRecording, String) -> Unit,
+    onSendChat: (String, AudioRecording?) -> Unit,
+    onClearChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedRecordingId by remember { mutableStateOf<Long?>(null) }
     var promptInput by remember {
         mutableStateOf("Analyse la structure et les points clés de cette capture vocale Z-CORE.")
     }
+    var chatInput by remember { mutableStateOf("") }
+    var showChatPane by remember { mutableStateOf(false) }
 
     val selectedRecording = recordings.find { it.id == selectedRecordingId } ?: recordings.firstOrNull()
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         // Header Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
+            colors = CardDefaults.cardColors(containerColor = SlateSurface)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "Gemini AI Audio Studio",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(26.dp)
                         )
-                        Text(
-                            text = "Analyse, transcription & génération de scripts vocaux",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Gemini AI Audio Studio",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Firebase AI Logic • App Check actif",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSynced
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = !showChatPane,
+                            onClick = { showChatPane = false },
+                            label = { Text("Analyse", fontSize = 12.sp) },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         )
+                        FilterChip(
+                            selected = showChatPane,
+                            onClick = { showChatPane = true },
+                            label = { Text("Chat", fontSize = 12.sp) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("gemini_chat_mode_chip")
+                        )
+                    }
+                }
+
+                if (recordings.isNotEmpty()) {
+                    var dropdownExpanded by remember { mutableStateOf(false) }
+
+                    ExposedDropdownMenuBox(
+                        expanded = dropdownExpanded,
+                        onExpandedChange = { dropdownExpanded = !dropdownExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = selectedRecording?.let { "${it.title} (${it.fileName})" } ?: "Aucun fichier",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Audio cible SQLite") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .testTag("ai_file_select_dropdown")
+                        )
+
+                        ExposedDropdownMenu(
+                            expanded = dropdownExpanded,
+                            onDismissRequest = { dropdownExpanded = false }
+                        ) {
+                            recordings.forEach { rec ->
+                                DropdownMenuItem(
+                                    text = { Text("${rec.title} - ${rec.fileName}") },
+                                    onClick = {
+                                        selectedRecordingId = rec.id
+                                        dropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Target File Selection
-        if (recordings.isNotEmpty()) {
-            Text(
-                text = "Sélectionner un fichier audio Z-CORE:",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
+        if (!showChatPane) {
+            OutlinedTextField(
+                value = promptInput,
+                onValueChange = { promptInput = it },
+                label = { Text("Instruction Gemini AI") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_prompt_input"),
+                minLines = 2,
+                maxLines = 3
             )
-            Spacer(modifier = Modifier.height(6.dp))
 
-            var dropdownExpanded by remember { mutableStateOf(false) }
-
-            ExposedDropdownMenuBox(
-                expanded = dropdownExpanded,
-                onExpandedChange = { dropdownExpanded = !dropdownExpanded }
+            Button(
+                onClick = {
+                    selectedRecording?.let { onAnalyze(it, promptInput) }
+                },
+                enabled = !isAnalyzing && selectedRecording != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("generate_ai_btn")
             ) {
-                OutlinedTextField(
-                    value = selectedRecording?.let { "${it.title} (${it.fileName})" } ?: "Aucun fichier",
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                if (isAnalyzing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Analyse Gemini en cours...")
+                } else {
+                    Icon(imageVector = Icons.Outlined.Psychology, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Analyser avec Gemini AI", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (geminiUiState is GeminiAiUiState.Error) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CrimsonError.copy(alpha = 0.14f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                        .testTag("ai_file_select_dropdown")
-                )
-
-                ExposedDropdownMenu(
-                    expanded = dropdownExpanded,
-                    onDismissRequest = { dropdownExpanded = false }
+                        .testTag("gemini_error_banner")
                 ) {
-                    recordings.forEach { rec ->
-                        DropdownMenuItem(
-                            text = { Text("${rec.title} - ${rec.fileName}") },
-                            onClick = {
-                                selectedRecordingId = rec.id
-                                dropdownExpanded = false
-                            }
-                        )
-                    }
+                    Text(
+                        text = geminiUiState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CrimsonError,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Prompt Input Field
-        OutlinedTextField(
-            value = promptInput,
-            onValueChange = { promptInput = it },
-            label = { Text("Instruction Gemini AI") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_prompt_input"),
-            minLines = 2,
-            maxLines = 4
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Button(
-            onClick = {
-                selectedRecording?.let { onAnalyze(it, promptInput) }
-            },
-            enabled = !isAnalyzing && selectedRecording != null,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("generate_ai_btn"),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.secondary
-            )
-        ) {
-            if (isAnalyzing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = MaterialTheme.colorScheme.onSecondary,
-                    strokeWidth = 2.dp
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Analyse Gemini en cours...")
-            } else {
-                Icon(imageVector = Icons.Outlined.Psychology, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Générer la Synthèse IA", fontWeight = FontWeight.Bold)
+            val activeModelBadge = when (geminiUiState) {
+                is GeminiAiUiState.Streaming -> "Streaming • ${geminiUiState.modelUsed}"
+                is GeminiAiUiState.Success -> "Modèle • ${geminiUiState.modelUsed}"
+                else -> null
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Result Card
-        Text(
-            text = "Résultat de la Synthèse IA:",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val currentText = aiResult ?: selectedRecording?.aiSummary
-                    ?: "Cliquez sur 'Générer la Synthèse IA' pour lancer l'analyse intelligente de votre fichier audio."
+                Text(
+                    text = "Synthèse Gemini AI",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                activeModelBadge?.let { badge ->
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = CyanPrimary
+                    )
+                }
+            }
 
-                LazyColumn {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = SlateSurface)
+            ) {
+                val displayText = when (geminiUiState) {
+                    is GeminiAiUiState.Streaming -> geminiUiState.text
+                    is GeminiAiUiState.Success -> geminiUiState.text
+                    is GeminiAiUiState.Loading -> "Connexion à Gemini AI (Firebase AI Logic)..."
+                    else -> aiResult ?: selectedRecording?.aiSummary
+                        ?: "Appuyez sur 'Analyser avec Gemini AI' pour analyser ce fichier audio."
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp)
+                ) {
                     item {
                         Text(
-                            text = currentText,
+                            text = displayText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             lineHeight = 22.sp
@@ -382,6 +457,157 @@ private fun AudioGeminiStudioPane(
                     }
                 }
             }
+        } else {
+            // Multi-turn Gemini Audio Assistant Chat
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Assistant Audio Gemini (${chatMessages.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = CyanPrimary
+                )
+                if (chatMessages.isNotEmpty()) {
+                    IconButton(
+                        onClick = onClearChat,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = "Effacer la conversation"
+                        )
+                    }
+                }
+            }
+
+            if (geminiChatState is GeminiAiUiState.Error) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CrimsonError.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = geminiChatState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CrimsonError,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = SlateSurface)
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (chatMessages.isEmpty() && geminiChatState !is GeminiAiUiState.Streaming) {
+                        item {
+                            Text(
+                                text = "Posez une question à Gemini sur votre enregistrement, demandez une commande FFmpeg Termux ou un résumé.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    items(chatMessages, key = { it.id }) { msg ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (msg.isUser) {
+                                CyanPrimary.copy(alpha = 0.18f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = if (msg.isUser) "Vous" else "Gemini AI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (msg.isUser) CyanPrimary else EmeraldSynced
+                                )
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    lineHeight = 19.sp
+                                )
+                            }
+                        }
+                    }
+                    if (geminiChatState is GeminiAiUiState.Streaming) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = "Gemini AI (${geminiChatState.modelUsed})...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyanPrimary
+                                    )
+                                    Text(
+                                        text = geminiChatState.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        lineHeight = 19.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = chatInput,
+                    onValueChange = { chatInput = it },
+                    label = { Text("Message Gemini...") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("gemini_chat_input")
+                )
+                val isChatBusy = geminiChatState is GeminiAiUiState.Loading || geminiChatState is GeminiAiUiState.Streaming
+                FilledIconButton(
+                    onClick = {
+                        val msg = chatInput
+                        chatInput = ""
+                        onSendChat(msg, selectedRecording)
+                    },
+                    enabled = chatInput.isNotBlank() && !isChatBusy,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("gemini_chat_send_btn")
+                ) {
+                    if (isChatBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Envoyer à Gemini"
+                        )
+                    }
+                }
+            }
         }
     }
 }
+

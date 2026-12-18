@@ -10,10 +10,6 @@ import com.example.data.model.SyncLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 
 class AudioRepository(private val db: AppDatabase) {
 
@@ -177,60 +173,5 @@ class AudioRepository(private val db: AppDatabase) {
 
     suspend fun toggleFavoriteMacro(id: Long, currentFav: Boolean) = withContext(Dispatchers.IO) {
         db.commandMacroDao().toggleFavorite(id, !currentFav)
-    }
-
-    suspend fun generateAiSummary(
-        recording: AudioRecording,
-        apiKey: String,
-        customPrompt: String? = null
-    ): String = withContext(Dispatchers.IO) {
-        val trimmedPrompt = customPrompt?.trim().orEmpty()
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            val focusNote = if (trimmedPrompt.isNotEmpty()) "\nInstruction: $trimmedPrompt" else ""
-            return@withContext "Analyse Locale Z-CORE: '${recording.title}' est une capture audio de ${recording.durationSeconds}s (${recording.fileSizeMb}MB). Format prêt pour diffusion ou transfert cloud Google Drive.$focusNote"
-        }
-        try {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.doOutput = true
-
-            val basePrompt = "Tu es l'assistant IA Z-CORE. Rédige un résumé fluide, professionnel et concis en français pour l'enregistrement vocal nommé '${recording.title}' (${recording.fileName}), durée ${recording.durationSeconds} secondes, issu du flux ${recording.sourceStream}. Donne les points clés et l'état de synchronisation."
-            val promptText = if (trimmedPrompt.isNotEmpty()) "$basePrompt\nConsigne utilisateur: $trimmedPrompt" else basePrompt
-
-            val jsonBody = JSONObject().apply {
-                put("contents", org.json.JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("parts", org.json.JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("text", promptText)
-                            })
-                        })
-                    })
-                })
-            }
-
-            OutputStreamWriter(conn.outputStream).use { writer ->
-                writer.write(jsonBody.toString())
-                writer.flush()
-            }
-
-            if (conn.responseCode == 200) {
-                val responseStr = conn.inputStream.bufferedReader().use { it.readText() }
-                val responseJson = JSONObject(responseStr)
-                val candidates = responseJson.optJSONArray("candidates")
-                if (candidates != null && candidates.length() > 0) {
-                    val content = candidates.getJSONObject(0).optJSONObject("content")
-                    val parts = content?.optJSONArray("parts")
-                    if (parts != null && parts.length() > 0) {
-                        return@withContext parts.getJSONObject(0).optString("text")
-                    }
-                }
-            }
-            return@withContext "Synthèse Z-CORE: Capture ${recording.fileName} de ${recording.durationSeconds}s traitée. Prête pour révision."
-        } catch (e: Exception) {
-            return@withContext "Note d'analyse: Fichier '${recording.fileName}' vérifié. Durée: ${recording.durationSeconds}s. Statut sync: ${recording.syncStatus}."
-        }
     }
 }

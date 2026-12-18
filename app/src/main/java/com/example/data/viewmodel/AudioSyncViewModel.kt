@@ -11,7 +11,9 @@ import android.os.Build
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.BuildConfig
+import com.example.data.ai.GeminiAiUiState
+import com.example.data.ai.GeminiAudioAiService
+import com.example.data.ai.GeminiChatMessage
 import com.example.data.audio.AudioQualityProfile
 import com.example.data.cloud.DriveAccountState
 import com.example.data.cloud.DriveApiException
@@ -109,6 +111,7 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     private val driveAuthManager = GoogleDriveAuthManager(application, repository)
     private val driveSyncManager = GoogleDriveSyncManager()
     private val macroExecutor = TermuxMacroExecutor(application)
+    private val geminiAiService = GeminiAudioAiService()
 
     val driveAccountState: StateFlow<DriveAccountState> = driveAuthManager.accountState
     val pendingAuthResolution: StateFlow<PendingIntent?> = driveAuthManager.pendingResolution
@@ -197,9 +200,14 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     val aiAnalysisResult = MutableStateFlow<String?>(null)
     val isAiAnalyzing = MutableStateFlow(false)
+    val geminiUiState = MutableStateFlow<GeminiAiUiState>(GeminiAiUiState.Idle)
+    val geminiChatState = MutableStateFlow<GeminiAiUiState>(GeminiAiUiState.Idle)
+    val geminiChatMessages = MutableStateFlow<List<GeminiChatMessage>>(emptyList())
 
     private var playbackJob: Job? = null
     private var syncJob: Job? = null
+    private var aiJob: Job? = null
+    private var aiChatJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
     private var loadedMediaRecordingId: Long? = null
 
@@ -1086,13 +1094,72 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun analyzeRecordingWithAi(recording: AudioRecording, customPrompt: String? = null) {
-        isAiAnalyzing.value = true
-        viewModelScope.launch {
-            val result = repository.generateAiSummary(recording, BuildConfig.GEMINI_API_KEY, customPrompt)
-            aiAnalysisResult.value = result
-            isAiAnalyzing.value = false
-            repository.updateRecording(recording.copy(aiSummary = result))
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            geminiAiService.analyzeRecordingStream(
+                recording = recording,
+                customPrompt = customPrompt,
+                language = appLanguage.value
+            ).collect { state ->
+                geminiUiState.value = state
+                when (state) {
+                    is GeminiAiUiState.Loading -> {
+                        isAiAnalyzing.value = true
+                    }
+                    is GeminiAiUiState.Streaming -> {
+                        isAiAnalyzing.value = true
+                        aiAnalysisResult.value = state.text
+                    }
+                    is GeminiAiUiState.Success -> {
+                        isAiAnalyzing.value = false
+                        aiAnalysisResult.value = state.text
+                        repository.updateRecording(recording.copy(aiSummary = state.text))
+                    }
+                    is GeminiAiUiState.Error -> {
+                        isAiAnalyzing.value = false
+                    }
+                    GeminiAiUiState.Idle -> {
+                        isAiAnalyzing.value = false
+                    }
+                }
+            }
         }
+    }
+
+    fun sendGeminiChatMessage(message: String, contextRecording: AudioRecording?) {
+        val trimmed = message.trim()
+        if (trimmed.isBlank()) return
+        val historySnapshot = geminiChatMessages.value
+        val userEntry = GeminiChatMessage(
+            id = "u_${System.currentTimeMillis()}",
+            isUser = true,
+            text = trimmed
+        )
+        geminiChatMessages.value = historySnapshot + userEntry
+
+        aiChatJob?.cancel()
+        aiChatJob = viewModelScope.launch {
+            geminiAiService.sendChatMessageStream(
+                historyMessages = historySnapshot,
+                userMessage = trimmed,
+                contextRecording = contextRecording
+            ).collect { state ->
+                geminiChatState.value = state
+                if (state is GeminiAiUiState.Success) {
+                    geminiChatMessages.value = geminiChatMessages.value + GeminiChatMessage(
+                        id = "m_${System.currentTimeMillis()}",
+                        isUser = false,
+                        text = state.text
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearGeminiChat() {
+        aiChatJob?.cancel()
+        geminiChatMessages.value = emptyList()
+        geminiChatState.value = GeminiAiUiState.Idle
     }
 
     fun uploadAuxiliaryFileToDrive(file: File) {
