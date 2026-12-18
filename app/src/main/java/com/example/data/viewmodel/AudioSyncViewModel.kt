@@ -32,6 +32,9 @@ import com.example.data.model.RcloneParams
 import com.example.data.model.StreamChannel
 import com.example.data.model.SyncLog
 import com.example.data.repository.AudioRepository
+import com.example.data.shell.MacroExecutionMode
+import com.example.data.shell.MacroExecutionResult
+import com.example.data.shell.TermuxMacroExecutor
 import com.example.service.LocalAudioRecordingService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -91,6 +94,7 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = AudioRepository(db)
     private val driveAuthManager = GoogleDriveAuthManager(application, repository)
     private val driveSyncManager = GoogleDriveSyncManager()
+    private val macroExecutor = TermuxMacroExecutor(application)
 
     val driveAccountState: StateFlow<DriveAccountState> = driveAuthManager.accountState
     val pendingAuthResolution: StateFlow<PendingIntent?> = driveAuthManager.pendingResolution
@@ -101,6 +105,9 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     val isLocalOfflineMode = MutableStateFlow(false)
     val uploadProgress = MutableStateFlow<DriveUploadProgress?>(null)
     val sqliteDiagnostics = MutableStateFlow<SqliteDiagnostics?>(null)
+    val selectedMacroRecordingId = MutableStateFlow<Long?>(null)
+    val macroExecutionResult = MutableStateFlow<MacroExecutionResult?>(null)
+    val isMacroExecuting = MutableStateFlow(false)
 
     val savedGoogleAccounts: StateFlow<List<GoogleAccountEntity>> = repository.allGoogleAccounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -624,11 +631,70 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
         rcloneParams.value = params
     }
 
-    fun triggerMacro(macro: CommandMacro) {
+    fun selectMacroTargetRecording(recordingId: Long?) {
+        selectedMacroRecordingId.value = recordingId
+    }
+
+    fun triggerMacro(
+        macro: CommandMacro,
+        mode: MacroExecutionMode = MacroExecutionMode.LOCAL_SHELL
+    ) {
+        if (isMacroExecuting.value) return
+        val targetRec = recordings.value.firstOrNull { it.id == selectedMacroRecordingId.value }
+            ?: recordings.value.firstOrNull()
+
         viewModelScope.launch {
-            repository.logSyncOperation(null, macro.commandText, "SUCCESS", 100, "Macro exécutée")
-            Toast.makeText(getApplication(), "Macro exécutée: ${macro.name}", Toast.LENGTH_SHORT).show()
+            isMacroExecuting.value = true
+            val result = when (mode) {
+                MacroExecutionMode.LOCAL_SHELL -> macroExecutor.executeLocalShell(
+                    macro = macro,
+                    recording = targetRec,
+                    remotePath = rcloneParams.value.remotePath
+                )
+                MacroExecutionMode.TERMUX_INTENT -> macroExecutor.dispatchToTermuxOrClipboard(
+                    macro = macro,
+                    recording = targetRec,
+                    remotePath = rcloneParams.value.remotePath
+                )
+            }
+            macroExecutionResult.value = result
+            isMacroExecuting.value = false
+
+            val statusLabel = if (result.isSuccess) "SUCCESS" else "FAILED"
+            val summary = if (result.isSuccess) {
+                "Exit ${result.exitCode} (${result.durationMs}ms)"
+            } else {
+                "Exit ${result.exitCode}"
+            }
+            repository.logSyncOperation(
+                recordingId = targetRec?.id,
+                command = result.resolvedScript.take(180),
+                status = statusLabel,
+                progress = if (result.isSuccess) 100 else 0,
+                bytes = summary,
+                errorMsg = result.stderr.takeIf { !result.isSuccess && it.isNotBlank() }
+            )
+            Toast.makeText(
+                getApplication(),
+                if (result.isSuccess) "Script exécuté: ${macro.name}" else "Échec script (${result.exitCode})",
+                Toast.LENGTH_SHORT
+            ).show()
         }
+    }
+
+    fun runAdHocMacroScript(
+        name: String,
+        scriptText: String,
+        mode: MacroExecutionMode = MacroExecutionMode.LOCAL_SHELL
+    ) {
+        if (scriptText.isBlank()) return
+        val transientMacro = CommandMacro(
+            name = name.ifBlank { "Script Audio Temporaire" },
+            category = "SHELL",
+            commandText = scriptText.trim(),
+            description = "Exécution directe depuis l'éditeur"
+        )
+        triggerMacro(transientMacro, mode)
     }
 
     fun addMacro(name: String, category: String, commandText: String, description: String) {
@@ -639,11 +705,41 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
                     name = name.trim(),
                     category = category.ifBlank { "TERMUX" }.uppercase(Locale.ROOT),
                     commandText = commandText.trim(),
-                    description = description.ifBlank { "Macro personnalisée" }
+                    description = description.ifBlank { "Script post-traitement audio" }
                 )
             )
+            Toast.makeText(getApplication(), "Macro sauvegardée dans SQLite", Toast.LENGTH_SHORT).show()
         }
     }
+
+    fun updateMacro(macro: CommandMacro) {
+        if (macro.name.isBlank() || macro.commandText.isBlank()) return
+        viewModelScope.launch {
+            repository.updateMacro(
+                macro.copy(
+                    name = macro.name.trim(),
+                    category = macro.category.ifBlank { "TERMUX" }.uppercase(Locale.ROOT),
+                    commandText = macro.commandText.trim(),
+                    description = macro.description.ifBlank { "Script post-traitement audio" }
+                )
+            )
+            Toast.makeText(getApplication(), "Macro mise à jour", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun copyMacroScriptToClipboard(macro: CommandMacro) {
+        val targetRec = recordings.value.firstOrNull { it.id == selectedMacroRecordingId.value }
+            ?: recordings.value.firstOrNull()
+        val resolved = macroExecutor.resolveScript(macro.commandText, targetRec, rcloneParams.value.remotePath)
+        macroExecutor.copyToClipboard(macro.name, resolved)
+        Toast.makeText(getApplication(), "Script copié dans le presse-papiers", Toast.LENGTH_SHORT).show()
+    }
+
+    fun clearMacroConsole() {
+        macroExecutionResult.value = null
+    }
+
+    fun isTermuxAvailable(): Boolean = macroExecutor.isTermuxInstalled()
 
     fun toggleFavoriteMacro(macro: CommandMacro) {
         viewModelScope.launch { repository.toggleFavoriteMacro(macro.id, macro.isFavorite) }

@@ -167,6 +167,10 @@ class AudioRepository(private val db: AppDatabase) {
         db.commandMacroDao().insertMacro(macro)
     }
 
+    suspend fun updateMacro(macro: CommandMacro) = withContext(Dispatchers.IO) {
+        db.commandMacroDao().updateMacro(macro)
+    }
+
     suspend fun deleteMacro(id: Long) = withContext(Dispatchers.IO) {
         db.commandMacroDao().deleteMacro(id)
     }

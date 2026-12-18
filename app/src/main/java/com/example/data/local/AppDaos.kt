@@ -76,6 +76,9 @@ interface CommandMacroDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(macros: List<CommandMacro>)
 
+    @Update
+    suspend fun updateMacro(macro: CommandMacro)
+
     @Query("DELETE FROM command_macros WHERE id = :id")
     suspend fun deleteMacro(id: Long)
 
