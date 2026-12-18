@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppLanguage
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
 import com.example.ui.components.WaveformScrubberUtils
@@ -43,6 +44,7 @@ fun RecordingsListScreen(
     val selectedRecording by viewModel.selectedPlaybackRecording.collectAsStateWithLifecycle()
     val detailWaveformSamples by viewModel.detailWaveformSamples.collectAsStateWithLifecycle()
     val language by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val isFr = language == AppLanguage.FR
 
     val detailRec = selectedRecording
     if (detailRec != null) {
@@ -83,8 +85,8 @@ fun RecordingsListScreen(
         OutlinedTextField(
             value = query,
             onValueChange = viewModel::updateSearchQuery,
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Rechercher") },
-            label = { Text("Rechercher une capture") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = if (isFr) "Rechercher" else "Search") },
+            label = { Text(if (isFr) "Rechercher une capture vocale" else "Search recordings") },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -109,7 +111,7 @@ fun RecordingsListScreen(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "Aucun enregistrement trouvé dans SQLite",
+                        text = if (isFr) "Aucun enregistrement trouvé dans SQLite" else "No recordings found in SQLite",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -190,7 +192,7 @@ fun RecordingsListScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (isPlayingThis) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                        contentDescription = "Play or pause",
+                                        contentDescription = if (isPlayingThis) (if (isFr) "Mettre en pause" else "Pause") else (if (isFr) "Lire" else "Play"),
                                         tint = CyanPrimary
                                     )
                                 }
@@ -200,10 +202,10 @@ fun RecordingsListScreen(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .testTag("open_playback_detail_btn_${rec.id}")
-                                ) {
+                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.GraphicEq,
-                                        contentDescription = "Ouvrir lecteur waveform détaillé",
+                                        contentDescription = if (isFr) "Ouvrir lecteur waveform détaillé" else "Open detailed waveform player",
                                         tint = CyanPrimary
                                     )
                                 }
@@ -214,7 +216,7 @@ fun RecordingsListScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.CloudUpload,
-                                        contentDescription = "Téléverser sur Google Drive",
+                                        contentDescription = if (isFr) "Téléverser sur Google Drive" else "Upload to Google Drive",
                                         tint = EmeraldSynced
                                     )
                                 }
@@ -228,7 +230,7 @@ fun RecordingsListScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.AutoAwesome,
-                                        contentDescription = "Analyser avec IA",
+                                        contentDescription = if (isFr) "Analyser avec Gemini IA" else "Analyze with Gemini AI",
                                         tint = MaterialTheme.colorScheme.secondary
                                     )
                                 }
@@ -241,7 +243,7 @@ fun RecordingsListScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Delete,
-                                        contentDescription = "Supprimer l'enregistrement",
+                                        contentDescription = if (isFr) "Supprimer l'enregistrement" else "Delete recording",
                                         tint = CrimsonError
                                     )
                                 }

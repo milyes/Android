@@ -30,6 +30,7 @@ import com.example.R
 import com.example.data.ai.Ai23nStudioViewModel
 import com.example.data.ai.GeminiAiUiState
 import com.example.data.ai.GeminiChatMessage
+import com.example.data.model.AppLanguage
 import com.example.data.model.AudioRecording
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
@@ -75,6 +76,8 @@ fun AiStudioScreen(
 
     val visionState by ai23nViewModel.visionState.collectAsStateWithLifecycle()
     val forensicState by ai23nViewModel.forensicState.collectAsStateWithLifecycle()
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val isFr = appLanguage == AppLanguage.FR
 
     Column(
         modifier = modifier
@@ -124,6 +127,7 @@ fun AiStudioScreen(
                     geminiUiState = geminiUiState,
                     geminiChatState = geminiChatState,
                     chatMessages = geminiChatMessages,
+                    isFr = isFr,
                     onAnalyze = { recording, prompt ->
                         viewModel.analyzeRecordingWithAi(recording, prompt)
                     },
@@ -234,14 +238,18 @@ private fun AudioGeminiStudioPane(
     geminiUiState: GeminiAiUiState,
     geminiChatState: GeminiAiUiState,
     chatMessages: List<GeminiChatMessage>,
+    isFr: Boolean,
     onAnalyze: (AudioRecording, String) -> Unit,
     onSendChat: (String, AudioRecording?) -> Unit,
     onClearChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedRecordingId by remember { mutableStateOf<Long?>(null) }
-    var promptInput by remember {
-        mutableStateOf("Analyse la structure et les points clés de cette capture vocale Z-CORE.")
+    var promptInput by remember(isFr) {
+        mutableStateOf(
+            if (isFr) "Analyse la structure et les points clés de cette capture vocale Z-CORE."
+            else "Analyze structure and key points of this Z-CORE voice recording."
+        )
     }
     var chatInput by remember { mutableStateOf("") }
     var showChatPane by remember { mutableStateOf(false) }
@@ -285,7 +293,7 @@ private fun AudioGeminiStudioPane(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Gemini AI • Compte Google Mode Réel",
+                                text = if (isFr) "Gemini AI • Compte Google Mode Réel" else "Gemini AI • Real Google Account Mode",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldSynced
                             )
@@ -296,7 +304,7 @@ private fun AudioGeminiStudioPane(
                         FilterChip(
                             selected = !showChatPane,
                             onClick = { showChatPane = false },
-                            label = { Text("Analyse", fontSize = 12.sp) },
+                            label = { Text(if (isFr) "Analyse" else "Analysis", fontSize = 12.sp) },
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                         FilterChip(
@@ -318,10 +326,10 @@ private fun AudioGeminiStudioPane(
                         onExpandedChange = { dropdownExpanded = !dropdownExpanded }
                     ) {
                         OutlinedTextField(
-                            value = selectedRecording?.let { "${it.title} (${it.fileName})" } ?: "Aucun fichier",
+                            value = selectedRecording?.let { "${it.title} (${it.fileName})" } ?: (if (isFr) "Aucun fichier" else "No file selected"),
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Audio cible SQLite") },
+                            label = { Text(if (isFr) "Audio cible SQLite" else "Target SQLite Audio") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -352,7 +360,7 @@ private fun AudioGeminiStudioPane(
             OutlinedTextField(
                 value = promptInput,
                 onValueChange = { promptInput = it },
-                label = { Text("Instruction Gemini AI") },
+                label = { Text(if (isFr) "Instruction Gemini AI" else "Gemini AI Instruction") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("ai_prompt_input"),
@@ -377,11 +385,11 @@ private fun AudioGeminiStudioPane(
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Analyse Gemini en cours...")
+                    Text(if (isFr) "Analyse Gemini en cours..." else "Gemini analysis in progress...")
                 } else {
                     Icon(imageVector = Icons.Outlined.Psychology, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Analyser avec Gemini AI", fontWeight = FontWeight.Bold)
+                    Text(if (isFr) "Analyser avec Gemini AI" else "Analyze with Gemini AI", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -403,8 +411,8 @@ private fun AudioGeminiStudioPane(
             }
 
             val activeModelBadge = when (geminiUiState) {
-                is GeminiAiUiState.Streaming -> "Streaming • ${geminiUiState.modelUsed}"
-                is GeminiAiUiState.Success -> "Modèle • ${geminiUiState.modelUsed}"
+                is GeminiAiUiState.Streaming -> "${if (isFr) "Streaming" else "Streaming"} • ${geminiUiState.modelUsed}"
+                is GeminiAiUiState.Success -> "${if (isFr) "Modèle" else "Model"} • ${geminiUiState.modelUsed}"
                 else -> null
             }
 
@@ -414,7 +422,7 @@ private fun AudioGeminiStudioPane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Synthèse Gemini AI",
+                    text = if (isFr) "Synthèse Gemini AI" else "Gemini AI Summary",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -438,9 +446,10 @@ private fun AudioGeminiStudioPane(
                 val displayText = when (geminiUiState) {
                     is GeminiAiUiState.Streaming -> geminiUiState.text
                     is GeminiAiUiState.Success -> geminiUiState.text
-                    is GeminiAiUiState.Loading -> "Connexion à Gemini AI en cours..."
+                    is GeminiAiUiState.Loading -> if (isFr) "Connexion à Gemini AI en cours..." else "Connecting to Gemini AI..."
                     else -> aiResult ?: selectedRecording?.aiSummary
-                        ?: "Appuyez sur 'Analyser avec Gemini AI' pour analyser ce fichier audio."
+                        ?: (if (isFr) "Appuyez sur 'Analyser avec Gemini AI' pour analyser ce fichier audio."
+                        else "Tap 'Analyze with Gemini AI' to inspect this audio recording.")
                 }
                 LazyColumn(
                     modifier = Modifier
@@ -465,7 +474,7 @@ private fun AudioGeminiStudioPane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Assistant Audio Gemini (${chatMessages.size})",
+                    text = "${if (isFr) "Assistant Audio Gemini" else "Gemini Audio Assistant"} (${chatMessages.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = CyanPrimary
@@ -477,7 +486,7 @@ private fun AudioGeminiStudioPane(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.DeleteSweep,
-                            contentDescription = "Effacer la conversation"
+                            contentDescription = if (isFr) "Effacer la conversation" else "Clear conversation"
                         )
                     }
                 }
@@ -514,7 +523,11 @@ private fun AudioGeminiStudioPane(
                     if (chatMessages.isEmpty() && geminiChatState !is GeminiAiUiState.Streaming) {
                         item {
                             Text(
-                                text = "Posez une question à Gemini sur votre enregistrement, demandez une commande FFmpeg Termux ou un résumé.",
+                                text = if (isFr) {
+                                    "Posez une question à Gemini sur votre enregistrement, demandez une commande FFmpeg Termux ou un résumé."
+                                } else {
+                                    "Ask Gemini a question about your recording, request a Termux FFmpeg command, or get a summary."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -532,7 +545,7 @@ private fun AudioGeminiStudioPane(
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text(
-                                    text = if (msg.isUser) "Vous" else "Gemini AI",
+                                    text = if (msg.isUser) (if (isFr) "Vous" else "You") else "Gemini AI",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (msg.isUser) CyanPrimary else EmeraldSynced
@@ -579,7 +592,7 @@ private fun AudioGeminiStudioPane(
                 OutlinedTextField(
                     value = chatInput,
                     onValueChange = { chatInput = it },
-                    label = { Text("Message Gemini...") },
+                    label = { Text(if (isFr) "Message Gemini..." else "Gemini message...") },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -602,7 +615,7 @@ private fun AudioGeminiStudioPane(
                     } else {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Envoyer à Gemini"
+                            contentDescription = if (isFr) "Envoyer à Gemini" else "Send to Gemini"
                         )
                     }
                 }

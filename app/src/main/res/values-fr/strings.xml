@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Audio Sync Hub</string>
+    <string name="tab_recorder">Enregistreur</string>
+    <string name="tab_files">Fichiers</string>
+    <string name="tab_stream">Direct FR</string>
+    <string name="tab_sync">Sync Drive</string>
+    <string name="tab_macros">Macros Termux</string>
+    <string name="tab_ai">Studio IA</string>
+    <string name="drive_sync_notification_channel">Synchronisation Google Drive</string>
+    <string name="drive_not_authorized">Autorisation Google Drive requise</string>
+    <string name="drive_sync_in_progress">Synchronisation Google Drive en cours</string>
+    <string name="ai_mode_audio_label">Audio IA</string>
+    <string name="ai_mode_vision_label">IA22 Vision</string>
+    <string name="ai_mode_forensic_label">Forensic 0-Dep</string>
+    <string name="ai_open_html5_module">Ouvrir Module HTML5</string>
+</resources>

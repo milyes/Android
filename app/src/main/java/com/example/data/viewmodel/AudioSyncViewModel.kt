@@ -115,6 +115,7 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     private val driveSyncManager = GoogleDriveSyncManager()
     private val macroExecutor = TermuxMacroExecutor(application)
     private val geminiAiService = GeminiAudioAiService()
+    private val appPrefs = application.getSharedPreferences("zcore_settings", Context.MODE_PRIVATE)
 
     val driveAccountState: StateFlow<DriveAccountState> = driveAuthManager.accountState
     val pendingAuthResolution: StateFlow<PendingIntent?> = driveAuthManager.pendingResolution
@@ -157,7 +158,9 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
     val isAutoLoginEnabled: StateFlow<Boolean> = driveAuthManager.autoLoginPreference
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
-    val appLanguage = MutableStateFlow(AppLanguage.FR)
+    val appLanguage = MutableStateFlow(
+        if (appPrefs.getString("app_lang", "FR") == "EN") AppLanguage.EN else AppLanguage.FR
+    )
     val activeStreamChannel = MutableStateFlow(FrenchChannelsCatalog.defaultChannels.first())
     val streamChannelsList = MutableStateFlow(FrenchChannelsCatalog.defaultChannels)
     val isStreamPlaying = MutableStateFlow(true)
@@ -278,8 +281,13 @@ class AudioSyncViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleLanguage() {
         val next = if (appLanguage.value == AppLanguage.FR) AppLanguage.EN else AppLanguage.FR
-        appLanguage.value = next
-        val msg = if (next == AppLanguage.FR) "Version Française activée" else "English Version active"
+        setLanguage(next)
+    }
+
+    fun setLanguage(lang: AppLanguage) {
+        appLanguage.value = lang
+        appPrefs.edit().putString("app_lang", lang.name).apply()
+        val msg = if (lang == AppLanguage.FR) "Version Française activée" else "English Version active"
         Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
     }
 

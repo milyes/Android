@@ -225,9 +225,15 @@ fun AudioSyncHubRoot(
                                 .heightIn(min = 48.dp)
                                 .testTag("language_toggle_btn")
                         ) {
-                            Icon(Icons.Filled.Translate, contentDescription = "Changer de langue")
+                            Icon(
+                                imageVector = Icons.Filled.Translate,
+                                contentDescription = if (lang == AppLanguage.FR) "Version Française active (basculer en anglais)" else "English version active (switch to French)"
+                            )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (lang == AppLanguage.FR) "FR" else "EN")
+                            Text(
+                                text = if (lang == AppLanguage.FR) "🇫🇷 FR" else "🇬🇧 EN",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 )

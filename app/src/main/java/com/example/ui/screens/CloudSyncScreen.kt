@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.cloud.formatBytes
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppStrings
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
 import com.example.ui.theme.CrimsonError
@@ -67,6 +70,8 @@ fun CloudSyncScreen(
     val isAutoSync by viewModel.isAutoSyncEnabled.collectAsStateWithLifecycle()
     val isAutoLogin by viewModel.isAutoLoginEnabled.collectAsStateWithLifecycle()
     val rcloneParams by viewModel.rcloneParams.collectAsStateWithLifecycle()
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val isFr = appLanguage == AppLanguage.FR
 
     var manualTokenInput by remember { mutableStateOf("") }
     var showManualTokenSection by remember { mutableStateOf(false) }
@@ -106,10 +111,10 @@ fun CloudSyncScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = if (driveState.isSignedIn) {
-                                        "GOOGLE DRIVE • MODE RÉEL"
+                                    text = if (isFr) {
+                                        if (driveState.isSignedIn) "GOOGLE DRIVE • MODE RÉEL" else "MODE LOCAL • Connexion Google"
                                     } else {
-                                        "MODE LOCAL • Connexion Google"
+                                        if (driveState.isSignedIn) "GOOGLE DRIVE • REAL MODE" else "LOCAL MODE • Google Sign-In"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
@@ -118,7 +123,8 @@ fun CloudSyncScreen(
                             }
                             if (driveState.isSignedIn) {
                                 Text(
-                                    text = "Authentification Google & Stockage Drive (sans Firebase Cloud)",
+                                    text = if (isFr) "Authentification Google & Stockage Drive (sans Firebase Cloud)"
+                                    else "Google Authentication & Drive Storage (no Firebase Cloud)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -126,10 +132,12 @@ fun CloudSyncScreen(
                             Text(
                                 text = when {
                                     driveState.hasValidToken ->
-                                        "Connecté: ${driveState.email ?: driveState.displayName ?: "Compte Google"} • Drive OK"
+                                        if (isFr) "Connecté: ${driveState.email ?: driveState.displayName ?: "Compte Google"} • Drive OK"
+                                        else "Connected: ${driveState.email ?: driveState.displayName ?: "Google Account"} • Drive OK"
                                     driveState.isSignedIn ->
-                                        "Compte Google: ${driveState.email ?: driveState.displayName ?: "Connecté"} (Drive non autorisé)"
-                                    else -> "Aucun compte Google connecté"
+                                        if (isFr) "Compte Google: ${driveState.email ?: driveState.displayName ?: "Connecté"} (Drive non autorisé)"
+                                        else "Google Account: ${driveState.email ?: driveState.displayName ?: "Connected"} (Drive unauthorized)"
+                                    else -> if (isFr) "Aucun compte Google connecté" else "No Google account connected"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when {
@@ -148,7 +156,7 @@ fun CloudSyncScreen(
                             driveState.lastVerifiedAt?.let { ts ->
                                 val formatted = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ts))
                                 Text(
-                                    text = "Vérifié en direct à $formatted",
+                                    text = if (isFr) "Vérifié en direct à $formatted" else "Verified live at $formatted",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = EmeraldSynced
                                 )
@@ -163,7 +171,7 @@ fun CloudSyncScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = "Déconnecter le compte Google",
+                                    contentDescription = if (isFr) "Déconnecter le compte Google" else "Sign out Google account",
                                     tint = CrimsonError
                                 )
                             }
@@ -215,7 +223,7 @@ fun CloudSyncScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Connexion automatique au démarrage",
+                            text = if (isFr) "Connexion automatique au démarrage" else "Auto-login on app startup",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f).padding(end = 8.dp)
@@ -248,7 +256,11 @@ fun CloudSyncScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (driveState.isSignedIn) "Changer de compte Google" else "Connexion Compte Google (Mode Réel)",
+                                text = if (driveState.isSignedIn) {
+                                    if (isFr) "Changer de compte Google" else "Switch Google account"
+                                } else {
+                                    if (isFr) "Connexion Compte Google (Mode Réel)" else "Sign In with Google (Real Mode)"
+                                },
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -265,7 +277,7 @@ fun CloudSyncScreen(
                         ) {
                             Icon(Icons.Filled.CloudDone, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Connexion OAuth2 Google directe")
+                            Text(if (isFr) "Connexion OAuth2 Google directe" else "Direct Google OAuth2 Connection")
                         }
                         TextButton(
                             onClick = viewModel::promptRealAccountConnection,
@@ -273,7 +285,7 @@ fun CloudSyncScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                         ) {
-                            Text("Ouvrir l'écran de connexion Mode Réel")
+                            Text(if (isFr) "Ouvrir l'écran de connexion Mode Réel" else "Open Real Mode Welcome Screen")
                         }
                     }
 
@@ -287,7 +299,7 @@ fun CloudSyncScreen(
                         ) {
                             Icon(Icons.Filled.CloudDone, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Autoriser Google Drive (drive.file)")
+                            Text(if (isFr) "Autoriser Google Drive (drive.file)" else "Authorize Google Drive (drive.file)")
                         }
                     }
 
@@ -306,7 +318,7 @@ fun CloudSyncScreen(
                                 Icon(Icons.Filled.VerifiedUser, contentDescription = null)
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Vérifier connexion Google en direct")
+                            Text(if (isFr) "Vérifier connexion Google en direct" else "Verify Google connection live")
                         }
 
                         Row(
@@ -316,7 +328,7 @@ fun CloudSyncScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Sync automatique après capture")
+                            Text(if (isFr) "Sync automatique après capture" else "Auto-sync after recording")
                             Switch(checked = isAutoSync, onCheckedChange = viewModel::toggleAutoSync)
                         }
                         Row(
@@ -326,7 +338,7 @@ fun CloudSyncScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Synchroniser uniquement en Wi-Fi")
+                            Text(if (isFr) "Synchroniser uniquement en Wi-Fi" else "Sync only on Wi-Fi")
                             Switch(
                                 checked = rcloneParams.wifiOnlyConstraint,
                                 onCheckedChange = viewModel::toggleWifiOnlySync,
@@ -341,7 +353,7 @@ fun CloudSyncScreen(
                             OutlinedTextField(
                                 value = driveFolderInput,
                                 onValueChange = { driveFolderInput = it },
-                                label = { Text("Dossier cible Google Drive") },
+                                label = { Text(if (isFr) "Dossier cible Google Drive" else "Target Google Drive Folder") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -353,7 +365,10 @@ fun CloudSyncScreen(
                                     .size(48.dp)
                                     .testTag("drive_save_folder_btn")
                             ) {
-                                Icon(Icons.Filled.Save, contentDescription = "Enregistrer le dossier Drive")
+                                Icon(
+                                    imageVector = Icons.Filled.Save,
+                                    contentDescription = if (isFr) "Enregistrer le dossier Drive" else "Save Drive folder"
+                                )
                             }
                         }
                         Row(
@@ -370,14 +385,17 @@ fun CloudSyncScreen(
                             ) {
                                 Icon(Icons.Filled.CloudSync, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Tout Synchroniser")
+                                Text(if (isFr) "Tout Synchroniser" else "Sync All")
                             }
                             FilledTonalIconButton(
                                 onClick = viewModel::refreshRemoteFiles,
                                 enabled = !isLoadingFiles,
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = "Actualiser fichiers Drive")
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = if (isFr) "Actualiser fichiers Drive" else "Refresh Drive files"
+                                )
                             }
                         }
                     }
@@ -386,7 +404,7 @@ fun CloudSyncScreen(
                         onClick = { showManualTokenSection = !showManualTokenSection },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Mode avancé : Jeton OAuth2 Bearer manuel")
+                        Text(if (isFr) "Mode avancé : Jeton OAuth2 Bearer manuel" else "Advanced: Manual OAuth2 Bearer token")
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
                             imageVector = if (showManualTokenSection) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
@@ -398,7 +416,7 @@ fun CloudSyncScreen(
                         OutlinedTextField(
                             value = manualTokenInput,
                             onValueChange = { manualTokenInput = it },
-                            label = { Text("Jeton OAuth2 Bearer") },
+                            label = { Text(if (isFr) "Jeton OAuth2 Bearer" else "OAuth2 Bearer token") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -411,7 +429,7 @@ fun CloudSyncScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                         ) {
-                            Text("Appliquer Jeton Bearer")
+                            Text(if (isFr) "Appliquer Jeton Bearer" else "Apply Bearer token")
                         }
                     }
 
@@ -432,6 +450,76 @@ fun CloudSyncScreen(
             }
         }
 
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("language_settings_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Translate, contentDescription = null, tint = CyanPrimary)
+                        Text(
+                            text = AppStrings.languagePreferenceTitle(appLanguage),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CyanPrimary
+                        )
+                    }
+                    Text(
+                        text = if (isFr) {
+                            "Sélectionnez la langue de l'application. La Version Française (FR) est configurée par défaut."
+                        } else {
+                            "Select interface language. French Version (FR) is enabled by default."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = isFr,
+                            onClick = { viewModel.setLanguage(AppLanguage.FR) },
+                            label = {
+                                Text(
+                                    text = AppStrings.frenchLanguageLabel(),
+                                    fontWeight = if (isFr) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("select_fr_chip")
+                        )
+                        FilterChip(
+                            selected = !isFr,
+                            onClick = { viewModel.setLanguage(AppLanguage.EN) },
+                            label = {
+                                Text(
+                                    text = AppStrings.englishLanguageLabel(),
+                                    fontWeight = if (!isFr) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("select_en_chip")
+                        )
+                    }
+                }
+            }
+        }
+
         if (savedAccounts.isNotEmpty()) {
             item {
                 Card(
@@ -444,7 +532,8 @@ fun CloudSyncScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Comptes Google sauvegardés (SQLite: ${savedAccounts.size})",
+                            text = if (isFr) "Comptes Google sauvegardés (SQLite: ${savedAccounts.size})"
+                            else "Saved Google accounts (SQLite: ${savedAccounts.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = CyanPrimary
@@ -471,7 +560,7 @@ fun CloudSyncScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${acc.email} • ${if (acc.isActive) "Actif" else "Enregistré"}",
+                                            text = "${acc.email} • ${if (acc.isActive) (if (isFr) "Actif" else "Active") else (if (isFr) "Enregistré" else "Saved")}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (acc.isActive) EmeraldSynced else TextSecondary,
                                             maxLines = 1,
@@ -484,7 +573,7 @@ fun CloudSyncScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Retirer le compte",
+                                            contentDescription = if (isFr) "Retirer le compte" else "Remove account",
                                             tint = CrimsonError
                                         )
                                     }
@@ -519,7 +608,7 @@ fun CloudSyncScreen(
                         ) {
                             Icon(Icons.Filled.Storage, contentDescription = null, tint = CyanPrimary)
                             Text(
-                                text = "Stockage local SQLite (Room)",
+                                text = if (isFr) "Stockage local SQLite (Room)" else "Local SQLite Storage (Room)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = CyanPrimary
@@ -531,7 +620,10 @@ fun CloudSyncScreen(
                                 .size(48.dp)
                                 .testTag("sqlite_refresh_btn")
                         ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Actualiser diagnostics SQLite")
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = if (isFr) "Actualiser diagnostics SQLite" else "Refresh SQLite diagnostics"
+                            )
                         }
                     }
 
@@ -544,7 +636,7 @@ fun CloudSyncScreen(
                             color = EmeraldSynced
                         )
                         Text(
-                            text = "Taille sur disque: ${formatBytes(diag.databaseSizeBytes)}",
+                            text = "${if (isFr) "Taille sur disque" else "Size on disk"}: ${formatBytes(diag.databaseSizeBytes)}",
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace
                         )
@@ -556,7 +648,7 @@ fun CloudSyncScreen(
                         )
                     } else {
                         Text(
-                            text = "Initialisation de la base SQLite...",
+                            text = if (isFr) "Initialisation de la base SQLite..." else "Initializing SQLite database...",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -576,7 +668,11 @@ fun CloudSyncScreen(
                         ) {
                             Icon(Icons.Filled.CloudUpload, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sauver -> Drive", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = if (isFr) "Sauver -> Drive" else "Backup -> Drive",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = viewModel::restoreSqliteVaultFromGoogleDrive,
@@ -588,13 +684,18 @@ fun CloudSyncScreen(
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Restaurer", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = if (isFr) "Restaurer" else "Restore",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
                     if (!driveState.hasValidToken) {
                         Text(
-                            text = "Connectez Google Drive pour activer la sauvegarde/restauration SQLite.",
+                            text = if (isFr) "Connectez Google Drive pour activer la sauvegarde/restauration SQLite."
+                            else "Connect Google Drive to enable SQLite backup/restore.",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -610,7 +711,10 @@ fun CloudSyncScreen(
                         ) {
                             Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = CrimsonError)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Purger les journaux SQLite (${syncLogs.size})")
+                            Text(
+                                text = if (isFr) "Purger les journaux SQLite (${syncLogs.size})"
+                                else "Clear SQLite logs (${syncLogs.size})"
+                            )
                         }
                     }
                 }
@@ -620,7 +724,8 @@ fun CloudSyncScreen(
         if (remoteFiles.isNotEmpty()) {
             item {
                 Text(
-                    text = "Fichiers sur Google Drive (${remoteFiles.size})",
+                    text = if (isFr) "Fichiers sur Google Drive (${remoteFiles.size})"
+                    else "Files on Google Drive (${remoteFiles.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -653,8 +758,8 @@ fun CloudSyncScreen(
                                 .testTag("download_drive_file_btn_${file.id}")
                         ) {
                             Icon(
-                                Icons.Filled.CloudDownload,
-                                contentDescription = "Télécharger vers SQLite local",
+                                imageVector = Icons.Filled.CloudDownload,
+                                contentDescription = if (isFr) "Télécharger vers SQLite local" else "Download to local SQLite",
                                 tint = CyanPrimary
                             )
                         }
@@ -665,14 +770,21 @@ fun CloudSyncScreen(
                                 },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Ouvrir sur Drive")
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = if (isFr) "Ouvrir sur Drive" else "Open on Drive"
+                                )
                             }
                         }
                         IconButton(
                             onClick = { viewModel.deleteRemoteDriveFile(file) },
                             modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Supprimer de Drive", tint = CrimsonError)
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = if (isFr) "Supprimer de Drive" else "Delete from Drive",
+                                tint = CrimsonError
+                            )
                         }
                     }
                 }
@@ -681,7 +793,8 @@ fun CloudSyncScreen(
 
         item {
             Text(
-                text = "Journal de synchronisation (${syncLogs.size})",
+                text = if (isFr) "Journal de synchronisation (${syncLogs.size})"
+                else "Sync operations log (${syncLogs.size})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )

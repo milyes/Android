@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppStrings
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
@@ -133,6 +134,7 @@ fun StreamFrScreen(
         }
 
         item {
+            val isFr = appLanguage == AppLanguage.FR
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -142,24 +144,24 @@ fun StreamFrScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Ajouter un flux direct FR", fontWeight = FontWeight.Bold)
+                    Text(AppStrings.addCustomStreamTitle(appLanguage), fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = customName,
                         onValueChange = { customName = it },
-                        label = { Text("Nom de la chaîne") },
+                        label = { Text(AppStrings.channelNameLabel(appLanguage)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = customUrl,
                         onValueChange = { customUrl = it },
-                        label = { Text("URL HLS / Direct") },
+                        label = { Text(AppStrings.channelUrlLabel(appLanguage)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
                         onClick = {
-                            viewModel.addCustomChannel(customName, customUrl, "Direct FR")
+                            viewModel.addCustomChannel(customName, customUrl, if (isFr) "Direct FR" else "Live FR")
                             customName = ""
                             customUrl = ""
                         },
@@ -167,9 +169,9 @@ fun StreamFrScreen(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Ajouter chaîne")
+                        Icon(Icons.Filled.Add, contentDescription = AppStrings.addAndPlayButton(appLanguage))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Ajouter & Lire")
+                        Text(AppStrings.addAndPlayButton(appLanguage))
                     }
                 }
             }
