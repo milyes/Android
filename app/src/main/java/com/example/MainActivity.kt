@@ -180,6 +180,17 @@ fun AudioSyncHubRoot(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val shortEmail = authState.email?.substringBefore("@")?.take(14) ?: "1976ilies"
+                            val statusColor = when {
+                                authState.isDriveAuthorized -> EmeraldSynced
+                                authState.isSignedIn -> CyanPrimary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            val statusLabel = when {
+                                authState.isDriveAuthorized -> if (lang == AppLanguage.FR) "Galaxy S24 • Mode Réel actif ($shortEmail)" else "Galaxy S24 • Real Mode active ($shortEmail)"
+                                authState.isSignedIn -> if (lang == AppLanguage.FR) "Galaxy S24 • Drive à autoriser ($shortEmail)" else "Galaxy S24 • Authorize Drive ($shortEmail)"
+                                else -> if (lang == AppLanguage.FR) "Galaxy S24 • Mode Local" else "Galaxy S24 • Local Mode"
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -188,12 +199,12 @@ fun AudioSyncHubRoot(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(EmeraldSynced)
+                                        .background(statusColor)
                                 )
                                 Text(
-                                    text = if (lang == AppLanguage.FR) "Galaxy S24 • Mode Réel (1976ilies)" else "Galaxy S24 • Real Mode (1976ilies)",
+                                    text = statusLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldSynced,
+                                    color = statusColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

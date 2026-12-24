@@ -1,8 +1,10 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -15,19 +17,24 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.AmberPending
 import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 
 @Composable
 fun Ai23nWebViewDialog(
@@ -36,6 +43,8 @@ fun Ai23nWebViewDialog(
     onDismiss: () -> Unit
 ) {
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var rendererCrashed by remember { mutableStateOf(false) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
     val multiFileChooserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -100,46 +109,114 @@ fun Ai23nWebViewDialog(
                     }
                 }
 
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            webViewClient = WebViewClient()
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onShowFileChooser(
-                                    webView: WebView?,
-                                    filePathCallback: ValueCallback<Array<Uri>>?,
-                                    fileChooserParams: FileChooserParams?
-                                ): Boolean {
-                                    pendingFileCallback?.onReceiveValue(null)
-                                    pendingFileCallback = filePathCallback
-                                    val allowMultiple =
-                                        fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-                                    if (allowMultiple) {
-                                        multiFileChooserLauncher.launch(arrayOf("*/*"))
-                                    } else {
-                                        singleFileChooserLauncher.launch(arrayOf("*/*"))
-                                    }
-                                    return true
-                                }
-                            }
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                allowFileAccess = true
-                                cacheMode = WebSettings.LOAD_DEFAULT
-                            }
-                            loadUrl(assetUrl)
+                if (rendererCrashed) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = AmberPending,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Le moteur WebView a été interrompu. Appuyez pour recharger le module.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                rendererCrashed = false
+                                retryNonce++
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Recharger")
                         }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
+                    }
+                } else {
+                    key(retryNonce, assetUrl) {
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                                    }
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            rendererCrashed = true
+                                            view?.let { deadView ->
+                                                runCatching {
+                                                    deadView.stopLoading()
+                                                    (deadView.parent as? ViewGroup)?.removeView(deadView)
+                                                    deadView.destroy()
+                                                }
+                                            }
+                                            return true
+                                        }
+                                    }
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onShowFileChooser(
+                                            webView: WebView?,
+                                            filePathCallback: ValueCallback<Array<Uri>>?,
+                                            fileChooserParams: FileChooserParams?
+                                        ): Boolean {
+                                            pendingFileCallback?.onReceiveValue(null)
+                                            pendingFileCallback = filePathCallback
+                                            val allowMultiple =
+                                                fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                                            if (allowMultiple) {
+                                                multiFileChooserLauncher.launch(arrayOf("*/*"))
+                                            } else {
+                                                singleFileChooserLauncher.launch(arrayOf("*/*"))
+                                            }
+                                            return true
+                                        }
+                                    }
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        allowFileAccess = true
+                                        mediaPlaybackRequiresUserGesture = true
+                                        cacheMode = WebSettings.LOAD_DEFAULT
+                                    }
+                                    loadUrl(assetUrl)
+                                }
+                            },
+                            onRelease = { webView ->
+                                runCatching {
+                                    webView.stopLoading()
+                                    webView.onPause()
+                                    webView.loadUrl("about:blank")
+                                    webView.clearHistory()
+                                    webView.removeAllViews()
+                                    webView.destroy()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                    }
+                }
             }
         }
     }

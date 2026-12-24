@@ -250,10 +250,10 @@ fun AuthWelcomeScreen(
                                 ?: GoogleAccountEntity(
                                     email = "1976ilies@gmail.com",
                                     displayName = "Ilies (Galaxy S24)",
-                                    driveAuthorized = true,
+                                    driveAuthorized = false,
                                     isActive = true,
-                                    storageUsedBytes = 2415919104L,
-                                    storageLimitBytes = 16106127360L
+                                    storageUsedBytes = 0L,
+                                    storageLimitBytes = 0L
                                 )
                             onSwitchSavedAccount(targetAcc)
                         },

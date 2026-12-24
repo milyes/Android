@@ -1,7 +1,9 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
@@ -90,7 +92,7 @@ private class SoftwareSafePressNode(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AudioSyncHubTheme(
     content: @Composable () -> Unit
@@ -101,7 +103,8 @@ fun AudioSyncHubTheme(
     ) {
         CompositionLocalProvider(
             LocalRippleConfiguration provides null,
-            LocalIndication provides SoftwareSafePressIndication
+            LocalIndication provides SoftwareSafePressIndication,
+            LocalOverscrollConfiguration provides null
         ) {
             content()
         }

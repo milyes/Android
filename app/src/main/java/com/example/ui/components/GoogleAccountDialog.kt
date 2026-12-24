@@ -165,8 +165,13 @@ fun GoogleAccountModalDialog(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (isFr) "Mode Réel • Tous les services actifs (Enregistreur, SQLite, Drive, Macros, Direct FR, Gemini IA)"
-                                else "Real Mode • All services active (Recorder, SQLite, Drive, Macros, Live FR, Gemini AI)",
+                                text = if (authState.isDriveAuthorized) {
+                                    if (isFr) "Mode Réel actif • Tous les services actifs (Enregistreur, SQLite, Drive, Macros, Direct FR, Gemini IA)"
+                                    else "Real Mode active • All services active (Recorder, SQLite, Drive, Macros, Live FR, Gemini AI)"
+                                } else {
+                                    if (isFr) "Mode Réel prêt • Enregistreur, SQLite, Macros, Direct FR, Gemini IA actifs (autorisez Drive OAuth2)"
+                                    else "Real Mode ready • Recorder, SQLite, Macros, Live FR, Gemini AI active (authorize Drive OAuth2)"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )

@@ -135,10 +135,10 @@ class AudioRepository(private val db: AppDatabase) {
                 displayName = "Ilies (Galaxy S24)",
                 photoUrl = null,
                 provider = "Google Identity + OAuth2 (Mode Réel)",
-                driveAuthorized = true,
-                driveFolderId = "root",
-                storageUsedBytes = 2415919104L,
-                storageLimitBytes = 16106127360L,
+                driveAuthorized = false,
+                driveFolderId = null,
+                storageUsedBytes = 0L,
+                storageLimitBytes = 0L,
                 isActive = true,
                 lastLoginAt = System.currentTimeMillis()
             )

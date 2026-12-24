@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -13,21 +17,27 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppStrings
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
+import com.example.ui.theme.AmberPending
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextSecondary
@@ -41,12 +51,17 @@ fun StreamFrScreen(
         viewModel.setTab(NavigationTab.RECORDER_VAULT)
     }
 
+    val context = LocalContext.current
     val appLanguage by viewModel.appLanguage.collectAsState()
+    val isFr = appLanguage == AppLanguage.FR
     val activeChannel by viewModel.activeStreamChannel.collectAsState()
     val channelsList by viewModel.streamChannelsList.collectAsState()
 
     var customName by remember { mutableStateOf("") }
     var customUrl by remember { mutableStateOf("") }
+    var rendererCrashed by remember { mutableStateOf(false) }
+    var retryNonce by remember { mutableIntStateOf(0) }
+    var loadedUrl by remember(retryNonce) { mutableStateOf("") }
 
     LazyColumn(
         modifier = modifier
@@ -93,7 +108,13 @@ fun StreamFrScreen(
                 items(channelsList, key = { it.id }) { ch ->
                     FilterChip(
                         selected = activeChannel.id == ch.id,
-                        onClick = { viewModel.selectStreamChannel(ch) },
+                        onClick = {
+                            if (rendererCrashed) {
+                                rendererCrashed = false
+                                retryNonce++
+                            }
+                            viewModel.selectStreamChannel(ch)
+                        },
                         label = { Text(ch.name) },
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
@@ -107,28 +128,125 @@ fun StreamFrScreen(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(androidx.compose.ui.graphics.Color.Black)
+                    .background(androidx.compose.ui.graphics.Color.Black),
+                contentAlignment = Alignment.Center
             ) {
-                key(activeChannel.url) {
-                    AndroidView(
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                webViewClient = WebViewClient()
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    domStorageEnabled = true
-                                    cacheMode = WebSettings.LOAD_DEFAULT
-                                }
-                                loadUrl(activeChannel.url)
+                if (rendererCrashed) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(SlateSurface)
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = AmberPending,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (isFr) {
+                                "Le lecteur web a redémarré suite à un arrêt du moteur de rendu."
+                            } else {
+                                "The web player recovered from a renderer crash."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    rendererCrashed = false
+                                    retryNonce++
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stream_retry_btn")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (isFr) "Recharger" else "Reload")
                             }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeChannel.url)))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stream_open_external_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (isFr) "Navigateur" else "Browser")
+                            }
+                        }
+                    }
+                } else {
+                    key(retryNonce) {
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                                    }
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            rendererCrashed = true
+                                            view?.let { deadView ->
+                                                runCatching {
+                                                    deadView.stopLoading()
+                                                    (deadView.parent as? ViewGroup)?.removeView(deadView)
+                                                    deadView.destroy()
+                                                }
+                                            }
+                                            return true
+                                        }
+                                    }
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        mediaPlaybackRequiresUserGesture = true
+                                        cacheMode = WebSettings.LOAD_DEFAULT
+                                    }
+                                    loadedUrl = activeChannel.url
+                                    loadUrl(activeChannel.url)
+                                }
+                            },
+                            update = { webView ->
+                                if (loadedUrl != activeChannel.url) {
+                                    loadedUrl = activeChannel.url
+                                    webView.stopLoading()
+                                    webView.loadUrl(activeChannel.url)
+                                }
+                            },
+                            onRelease = { webView ->
+                                runCatching {
+                                    webView.stopLoading()
+                                    webView.onPause()
+                                    webView.loadUrl("about:blank")
+                                    webView.clearHistory()
+                                    webView.removeAllViews()
+                                    webView.destroy()
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }

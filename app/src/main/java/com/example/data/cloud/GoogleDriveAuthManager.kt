@@ -102,9 +102,9 @@ class GoogleDriveAuthManager(
         }
     }
 
-    private suspend fun restorePersistedSession() {
+    internal suspend fun restorePersistedSession() {
         val prefs = context.driveDataStore.data.first()
-        val savedToken = prefs[KEY_ACCESS_TOKEN]
+        val savedToken = prefs[KEY_ACCESS_TOKEN]?.takeIf { it.isNotBlank() && it != "google_live_real_mode_token" }
         val savedEmail = prefs[KEY_EMAIL]
         val savedName = prefs[KEY_DISPLAY_NAME]
         val savedPhoto = prefs[KEY_PHOTO_URL]
@@ -116,21 +116,21 @@ class GoogleDriveAuthManager(
         val restoredEmail = dbAccount?.email ?: savedEmail ?: defaultUserEmail
         val restoredName = dbAccount?.displayName ?: savedName ?: "Ilies (Galaxy S24)"
         val restoredPhoto = dbAccount?.photoUrl ?: savedPhoto
-        val isDriveAuth = !savedToken.isNullOrBlank() || (dbAccount?.driveAuthorized == true) || restoredEmail == defaultUserEmail
+        val hasRealToken = !savedToken.isNullOrBlank()
 
         _accountState.update {
             it.copy(
                 isSignedIn = true,
-                isDriveAuthorized = isDriveAuth,
+                isDriveAuthorized = hasRealToken,
                 email = restoredEmail,
                 displayName = restoredName,
                 photoUrl = restoredPhoto,
-                accessToken = savedToken ?: "google_live_real_mode_token",
-                isManualToken = isManual,
-                storageUsedBytes = dbAccount?.storageUsedBytes ?: 2415919104L,
-                storageLimitBytes = dbAccount?.storageLimitBytes ?: 16106127360L,
-                targetFolderId = dbAccount?.driveFolderId ?: "root",
-                lastVerifiedAt = savedVerifiedAt ?: System.currentTimeMillis()
+                accessToken = savedToken,
+                isManualToken = isManual && hasRealToken,
+                storageUsedBytes = if (hasRealToken) (dbAccount?.storageUsedBytes ?: 0L) else 0L,
+                storageLimitBytes = if (hasRealToken) (dbAccount?.storageLimitBytes ?: 0L) else 0L,
+                targetFolderId = dbAccount?.driveFolderId,
+                lastVerifiedAt = if (hasRealToken) savedVerifiedAt else null
             )
         }
     }
@@ -166,16 +166,21 @@ class GoogleDriveAuthManager(
                 restorePersistedSession()
             }
 
-            // 1. If already signed in from SQLite/DataStore, silently refresh Drive token & verify UserInfo
+            // 1. If already signed in from SQLite/DataStore, silently refresh real Drive OAuth2 token & verify UserInfo
             if (_accountState.value.isSignedIn) {
                 val refreshedToken = requestDriveAuthorizationSilent(driveScope)
                 if (!refreshedToken.isNullOrBlank()) {
                     hydrateGoogleUserInfo(refreshedToken)
                 }
                 _accountState.update {
+                    val status = if (it.hasValidToken) {
+                        "Mode Réel actif (${it.email ?: "Google"})"
+                    } else {
+                        "Compte ${it.email ?: "Google"} prêt • Autorisation Drive requise"
+                    }
                     it.copy(
                         isAutoLoginInProgress = false,
-                        autoLoginStatus = "Connecté automatiquement (${it.email ?: "Google"})"
+                        autoLoginStatus = status
                     )
                 }
                 return Result.success(_accountState.value)

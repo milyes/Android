@@ -42,6 +42,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AppStrings
 import com.example.data.viewmodel.AudioSyncViewModel
 import com.example.data.viewmodel.NavigationTab
+import com.example.ui.components.DriveStorageQuotaCard
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldSynced
@@ -86,6 +87,20 @@ fun CloudSyncScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
+            DriveStorageQuotaCard(
+                driveState = driveState,
+                remoteFilesCount = remoteFiles.size,
+                driveScope = rcloneParams.driveScope,
+                isRefreshing = isLoadingFiles || isVerifyingLive,
+                language = appLanguage,
+                onRefreshQuota = viewModel::refreshRemoteFiles,
+                onVerifyLive = viewModel::verifyLiveGoogleConnection,
+                onAuthorizeDrive = { viewModel.authorizeGoogleDrive(context) },
+                onSignInGoogle = { viewModel.signInWithGoogle(context, alsoAuthorizeDrive = true) }
+            )
+        }
+
+        item {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -114,15 +129,26 @@ fun CloudSyncScreen(
                                 modifier = Modifier.size(24.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
+                                val bannerEmail = driveState.email ?: "1976ilies@gmail.com"
+                                val bannerColor = if (driveState.hasValidToken) EmeraldSynced else CyanPrimary
                                 Text(
-                                    text = "Samsung Galaxy S24 • UI Connectée",
+                                    text = if (driveState.hasValidToken) {
+                                        if (isFr) "Samsung Galaxy S24 • Mode Réel Actif" else "Samsung Galaxy S24 • Real Mode Active"
+                                    } else {
+                                        if (isFr) "Samsung Galaxy S24 • En attente OAuth2 Drive" else "Samsung Galaxy S24 • Drive OAuth2 Pending"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = CyanPrimary
+                                    color = bannerColor
                                 )
                                 Text(
-                                    text = if (isFr) "1976ilies@gmail.com • Tous les services actifs en Mode Réel (Micro HQ, SQLite Vault, Drive Sync, Macros, Gemini IA)"
-                                    else "1976ilies@gmail.com • All services active in Real Mode (HQ Mic, SQLite Vault, Drive Sync, Macros, Gemini AI)",
+                                    text = if (driveState.hasValidToken) {
+                                        if (isFr) "$bannerEmail • Google Drive OAuth2 actif (Micro HQ, SQLite Vault, Drive Sync, Macros, Gemini IA)"
+                                        else "$bannerEmail • Google Drive OAuth2 active (HQ Mic, SQLite Vault, Drive Sync, Macros, Gemini AI)"
+                                    } else {
+                                        if (isFr) "$bannerEmail • Autorisez Google Drive (drive.file) ci-dessous pour activer la synchronisation réelle."
+                                        else "$bannerEmail • Authorize Google Drive (drive.file) below to enable live cloud sync."
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -227,14 +253,6 @@ fun CloudSyncScreen(
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
-                    }
-
-                    if (driveState.storageLimitBytes > 0L) {
-                        Text(
-                            text = "Quota Drive: ${formatBytes(driveState.storageUsedBytes)} / ${formatBytes(driveState.storageLimitBytes)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
-                        )
                     }
 
                     if (driveState.isAutoLoginInProgress) {
